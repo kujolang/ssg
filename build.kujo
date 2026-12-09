@@ -4777,10 +4777,13 @@ func build_site(settings) {
 		}
 
 		sorted_collection_items := sort_collection_items(collection_items, settings["sort_by"])
-		collection_cards := ""
-		preview_cards := ""
+		card_parts := []
 		location_cards := ""
-		preview_count := 0
+		is_storefront := collection_slug == "storefronts"
+		item_action_label := "View Product"
+		if is_storefront {
+			item_action_label = "View Storefront"
+		}
 		sorted_item_idx := 0
 		loop {
 			if sorted_item_idx >= len(sorted_collection_items) {
@@ -4788,22 +4791,17 @@ func build_site(settings) {
 			}
 
 			item := sorted_collection_items[sorted_item_idx]
-			sorted_item_idx := sorted_item_idx + 1
-			item_action_label := "View Product"
-			if collection_slug == "storefronts" {
-				item_action_label = "View Storefront"
+			card_parts = push(card_parts, listing_card_html(item["route"], item["title"], item["excerpt"], item["featured_image"], item["tags"], item_action_label))
+			if is_storefront && sorted_item_idx < 6 {
+				location_cards = location_cards + listing_card_html(item["route"], item["title"], item["excerpt"], item["featured_image"], item["location_terms"], "View Location")
 			}
-			collection_cards := collection_cards + listing_card_html(item["route"], item["title"], item["excerpt"], item["featured_image"], item["tags"], item_action_label)
-			if preview_count < 6 {
-				preview_cards = preview_cards + listing_card_html(item["route"], item["title"], item["excerpt"], item["featured_image"], item["tags"], item_action_label)
-				if collection_slug == "storefronts" {
-					location_cards = location_cards + listing_card_html(item["route"], item["title"], item["excerpt"], item["featured_image"], item["location_terms"], "View Location")
-				}
-				preview_count := preview_count + 1
-			}
+			sorted_item_idx = sorted_item_idx + 1
 		}
-		if collection_slug == "storefronts" {
-			storefront_preview_cards = preview_cards
+		collection_cards := join(card_parts, "")
+		if is_storefront {
+			preview_end := len(card_parts)
+			if preview_end > 6 { preview_end = 6 }
+			storefront_preview_cards = join(slice(card_parts, 0, preview_end), "")
 			location_preview_cards = location_cards
 		}
 
