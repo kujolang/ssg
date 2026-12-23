@@ -1,6 +1,6 @@
 # SSG
 
-[![Version](https://img.shields.io/badge/version-1.2.1-black)](https://github.com/kujolang/ssg)
+[![Version](https://img.shields.io/badge/version-1.2.2-black)](https://github.com/kujolang/ssg)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 
@@ -10,10 +10,9 @@ Local static-site generation showcase for Kujo projects, built around a single e
 
 It fits the Clarity / Context / Control story by keeping content models, routes, feeds, and validation predictable, surfacing generated artifacts and metadata as context, and making builds and release checks local and reviewable.
 
-## Release 1.2.1
+## Release 1.2.2
 
-SSG 1.2.1 updates the supported Node.js versions for build and test tooling.
-The 1.2.0 capabilities and independent Ability pack remain unchanged.
+SSG 1.2.2 protects source files during builds, isolates WebMCP cancellation and improves collection rendering. Verified with Kujo 1.11.0.
 
 ### Included 1.2.0 capabilities
 

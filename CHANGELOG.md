@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 — 2026-12-22
+
+- Verify builds with Kujo 1.11.0 and reuse rendered storefront cards in collection listings.
 
 - Keep the shared WebMCP index fetch available to concurrent tool calls when one caller cancels. Restore tool registration when returning from the browser's back/forward cache.
 - Reap parallel build workers on early exit and report failed shards without writing temporary status files.

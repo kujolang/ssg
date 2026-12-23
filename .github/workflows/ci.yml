@@ -21,12 +21,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout Kujo runtime
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install verified Kujo release
+        id: runtime
+        uses: kujolang/kujo/.github/actions/setup-kujo@82c79a67849d8b8c1ddf6998df3a64dea2c7aadc
         with:
-          repository: kujolang/kujo
-          path: kujo-runtime
-          persist-credentials: false
+          version: v1.11.0
 
       - name: Checkout canonical Ability runtime
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -36,11 +35,6 @@ jobs:
           path: kennel_packages/ability
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: stable
-
       - name: Install WebP encoder
         run: sudo apt-get update && sudo apt-get install -y webp
 
@@ -49,5 +43,5 @@ jobs:
 
       - name: Run repo CI checks
         env:
-          KUJO_RUNTIME_DIR: ${{ github.workspace }}/kujo-runtime
+          KUJO_BIN: ${{ steps.runtime.outputs.kujo-path }}
         run: bash scripts/run_ci_checks.sh
