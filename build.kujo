@@ -2723,15 +2723,14 @@ func webmcp_script(settings, route) {
 }
 
 func inject_webmcp_runtime(html, tag) {
-	if index_of(html, "data-kujo-webmcp") >= 0 { return html }
-	lower := to_lower(html)
-	body_end := index_of(lower, "</body>")
-	if body_end >= 0 {
-		return substring(html, 0, body_end) + tag + substring(html, body_end, len(html))
-	}
-	html_end := index_of(lower, "</html>")
-	if html_end >= 0 {
-		return substring(html, 0, html_end) + tag + substring(html, html_end, len(html))
+	if contains(html, "data-kujo-webmcp") { return html }
+	# Match original spelling. Lowercasing the document can move Unicode offsets.
+	closers := regex_find_all(html, "(?i)</body>")
+	if len(closers) == 0 { closers = regex_find_all(html, "(?i)</html>") }
+	if len(closers) == 1 { return replace(html, closers[0], tag + closers[0]) }
+	if len(closers) > 1 {
+		pos := index_of(html, closers[0])
+		return substring(html, 0, pos) + tag + substring(html, pos, len(html))
 	}
 	return html + tag
 }

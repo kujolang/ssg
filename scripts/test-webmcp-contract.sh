@@ -97,6 +97,34 @@ run_expect_success "$KUJO_BIN" run "$BUILD_SCRIPT" -- --output enabled-default -
 assert_path_exists enabled-default/.well-known/kujo-site-index.json
 assert_file_contains enabled-default/about/index.html 'data-kujo-webmcp'
 
+# Match closing tags in the original text, including Unicode whose lowercase
+# spelling has a different length. Preserve the first match and explicit opt-in.
+cp templates/layout.html original-layout
+for variant in body html append marked; do
+	case "$variant" in
+		body) layout='İ{{content}}</BoDy>tail</body></html>' ;;
+		html) layout='İ{{content}}</HtMl>' ;;
+		append) layout='İ{{content}}' ;;
+		marked) layout='İ{{content}}<script data-kujo-webmcp></script></body>' ;;
+	esac
+	printf '%s' "$layout" > templates/layout.html
+	run_expect_success "$KUJO_BIN" run "$BUILD_SCRIPT" -- --output "placement-$variant" --no-index --no-aux --no-aliases --webmcp
+	python3 - "$variant" <<'PY'
+from pathlib import Path
+import sys
+variant = sys.argv[1]
+html = Path(f'placement-{variant}/about/index.html').read_text()
+assert html.startswith('İ') and html.count('data-kujo-webmcp') == 1
+assert html.rstrip().endswith({
+    'body': 'defer></script></BoDy>tail</body></html>',
+    'html': 'defer></script></HtMl>',
+    'append': 'defer></script>',
+    'marked': '<script data-kujo-webmcp></script></body>',
+}[variant]), html[-200:]
+PY
+done
+mv original-layout templates/layout.html
+
 # Config and CLI opt-outs both preserve the WebMCP-disabled output.
 cat > kujo-ssg.yml <<'EOF'
 webmcp: false
