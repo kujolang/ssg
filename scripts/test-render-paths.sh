@@ -169,4 +169,16 @@ done
 diff <(grep '/page/' batched/sitemap.xml) <(grep '/page/' ranges/sitemap.xml)
 assert_file_contains ranges/blog/post-257/index.html '<span class="tag">topic-2</span>'
 assert_file_not_contains ranges/blog/post-257/index.html '<span class="tag">topic-1</span>'
+# Cross the concurrent index threshold with a partial final range.
+for ((i=258; i<=513; i++)); do
+	printf '%s\ntitle: Field %s\ntags: [topic-%s]\n%s\nBody\n' \
+		--- "$i" "$((i%3))" --- > "content/posts/post-$i.md"
+done
+run_expect_success "${build[@]}" --phase parallel --shards 4 --posts-per-page 25 --output shared
+run_expect_success "${build[@]}" --posts-per-page 25 --output reference
+diff -qr -x sitemap.xml reference shared
+diff <(sort reference/sitemap.xml) <(sort shared/sitemap.xml)
+run_expect_success "${parallel[@]}" auto auto --site-url https://example.org --posts-per-page 25 --output automatic
+assert_output_contains 'Parallel build complete'
+diff -qr -x sitemap.xml reference automatic
 echo 'Render path checks passed'

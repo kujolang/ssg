@@ -1224,43 +1224,20 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 	return {"urls": join(urls, ""), "links": join(post_links, "")}
 }
 
-async func publish_index(settings, pages_data, custom_collections, record_paths) {
-	write_public_site_index(settings, pages_data, custom_collections, record_paths)
-	return true
+async func read_index_part(record_lines, first, stop) {
+	return decode_index_part(record_lines, first, stop)
 }
 
-func write_public_site_index(settings, pages_data, custom_collections, record_paths) {
-	chunks := []
-	path_idx := 0
-	loop {
-		if path_idx >= len(record_paths) {
-			break
-		}
-		record_path := record_paths[path_idx]
-		path_idx := path_idx + 1
-		if path_exists(record_path) == false {
-			continue
-		}
-		chunk := trim(read_file(record_path))
-		if len(chunk) > 0 {
-			chunks = push(chunks, chunk)
-		}
-	}
-
-	record_lines := []
-	if len(chunks) > 0 {
-		record_lines = sort(split(join(chunks, "\n"), "\n"))
-	}
-
+func decode_index_part(record_lines, first, stop) {
 	record_ids := []
 	record_urls := []
 	# A dedicated local avoids shadowing the items builtin during appends.
 	public_items := []
 	content_type_counts := {}
 	content_type_taxonomies := {}
-	record_idx := 0
+	record_idx := first
 	loop {
-		if record_idx >= len(record_lines) {
+		if record_idx >= stop {
 			break
 		}
 		fields := split(record_lines[record_idx], "\t")
@@ -1292,8 +1269,7 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		if has_key(content_type_counts, record_type) {
 			content_type_counts[record_type] = content_type_counts[record_type] + 1
 		} else {
-			content_type_counts[record_type] = 0
-			content_type_counts[record_type] = content_type_counts[record_type] + 1
+			content_type_counts[record_type] = 1
 		}
 		type_taxonomies := {}
 		if has_key(content_type_taxonomies, record_type) {
@@ -1312,6 +1288,85 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		}
 		content_type_taxonomies[record_type] = type_taxonomies
 		record_idx := record_idx + 1
+	}
+	return {"ids": record_ids, "urls": record_urls, "items": public_items, "counts": content_type_counts, "taxonomies": content_type_taxonomies}
+}
+
+async func publish_index(settings, pages_data, custom_collections, record_paths) {
+	write_public_site_index(settings, pages_data, custom_collections, record_paths)
+	return true
+}
+
+func write_public_site_index(settings, pages_data, custom_collections, record_paths) {
+	chunks := []
+	path_idx := 0
+	loop {
+		if path_idx >= len(record_paths) {
+			break
+		}
+		record_path := record_paths[path_idx]
+		path_idx := path_idx + 1
+		if path_exists(record_path) == false {
+			continue
+		}
+		chunk := trim(read_file(record_path))
+		if len(chunk) > 0 {
+			chunks = push(chunks, chunk)
+		}
+	}
+
+	record_lines := []
+	if len(chunks) > 0 {
+		record_lines = sort(split(join(chunks, "\n"), "\n"))
+	}
+
+	# Decode and validate contiguous ranges. Merge in sort order before
+	# checking uniqueness so duplicates across workers are still detected.
+	parts := []
+	size := len(record_lines)
+	if settings["phase"] == "finalize" && settings["shards"] >= 4 && size >= 512 {
+		width := (size + 3) / 4
+		start := 0
+		loop {
+			if start >= size { break }
+			stop := start + width
+			if stop > size { stop = size }
+			parts = push(parts, read_index_part(record_lines, start, stop))
+			start := stop
+		}
+	}
+	record_ids := []
+	record_urls := []
+	public_items := []
+	content_type_counts := {}
+	content_type_taxonomies := {}
+	if len(parts) == 0 {
+		part := decode_index_part(record_lines, 0, size)
+		record_ids = part["ids"]
+		record_urls = part["urls"]
+		public_items = part["items"]
+		content_type_counts = part["counts"]
+		content_type_taxonomies = part["taxonomies"]
+	} else {
+		pos := 0
+		loop {
+			if pos >= len(parts) { break }
+			task := parts[pos]
+			part := await task
+			pos := pos + 1
+			record_ids = [...record_ids, ...part["ids"]]
+			record_urls = [...record_urls, ...part["urls"]]
+			public_items = [...public_items, ...part["items"]]
+			for kind in keys(part["counts"]) {
+				if has_key(content_type_counts, kind) {
+					content_type_counts[kind] = content_type_counts[kind] + part["counts"][kind]
+					content_type_taxonomies[kind] = {...content_type_taxonomies[kind], ...part["taxonomies"][kind]}
+				} else {
+					content_type_counts[kind] = part["counts"][kind]
+					content_type_taxonomies[kind] = part["taxonomies"][kind]
+				}
+			}
+		}
 	}
 	check_public_keys(record_ids, record_urls)
 
