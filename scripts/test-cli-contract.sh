@@ -421,8 +421,7 @@ EOF
 		exit 1
 	fi
 
-	run_expect_success "$KUJO_BIN" run "$BUILD_SCRIPT" -- --output output-cli-fields --content content-cli --templates templates-cli --assets assets-cli --site-title "CLI Override Title" --site-tagline "CLI override tagline wins." --site-url https://cli-fields.example.test --watch --minify --download-remote-images --allow-private-remote-images
-	assert_output_contains "Warning: --watch is currently not implemented."
+	run_expect_success "$KUJO_BIN" run "$BUILD_SCRIPT" -- --output output-cli-fields --content content-cli --templates templates-cli --assets assets-cli --site-title "CLI Override Title" --site-tagline "CLI override tagline wins." --site-url https://cli-fields.example.test --minify --download-remote-images --allow-private-remote-images
 	assert_output_contains "Build complete"
 	assert_path_missing output-config
 	assert_path_exists output-cli-fields/cli-only/index.html

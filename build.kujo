@@ -32,7 +32,11 @@ func print_help() {
 		"  --site-url <url>",
 		"  --robots <public|private>",
 		"  --llms <public|private>",
-		"  --watch                       Reserved (not implemented)",
+		"  --taxonomy-archives",
+		"  --llms-full",
+		"  --generate-agents",
+		"  --watch                       Rebuild on changes",
+		"  --content-schema <file>       Validate raw frontmatter",
 		"  --minify                      Generate minified CSS/JS",
 		"  --download-remote-images      Download remote featured images",
 		"  --allow-private-remote-images Allow loopback/private remote image URLs",
@@ -67,7 +71,11 @@ func default_settings() {
 		"site_url": "",
 		"robots": "public",
 		"llms": "public",
+		"taxonomy_archives": false,
+		"llms_full": false,
+		"generate_agents": false,
 		"watch": false,
+		"content_schema": "",
 		"minify": false,
 		"download_remote_images": false,
 		"allow_private_remote_images": false,
@@ -673,7 +681,140 @@ func frontmatter_defaults() {
 	}
 }
 
-func parse_frontmatter(content, source_file, defaults) {
+func publishing_error(message) {
+	print("Error: " + message)
+	exit(1)
+}
+
+func content_schemas(path) {
+	if path == "" { return {} }
+	if type(path) != "string" || !path_is_file(path) || path_is_symlink(path) {
+		publishing_error("content_schema must name a regular JSON file")
+	}
+	schemas := parse_json(read_file(path))
+	if !is_dict(schemas) { publishing_error("Expected schemas keyed by collection in " + path) }
+	for name in keys(schemas) {
+		# Also validate schemas for empty collections.
+		json_schema_validate({}, schemas[name])
+	}
+	return schemas
+}
+
+func schema_for(schemas, kind) {
+	if has_key(schemas, kind) { return schemas[kind] }
+	return null
+}
+
+func manage_agents() {
+	start := "<!-- kujo-ssg:begin -->"
+	stop := "<!-- kujo-ssg:end -->"
+	path := "AGENTS.md"
+	if contains(list_dir("."), path) && path_is_symlink(path) { publishing_error("Refusing AGENTS.md symlink") }
+	text := ""
+	if path_exists(path) { text = read_file(path) }
+	block := join([start, "## Kujo SSG", "Edit Markdown in the content directory. Treat build output as generated.",
+		"Run `kujo run build.kujo -- --inspect-config` to resolve project paths.",
+		"Run `kujo run build.kujo` to build and `kujo run scripts/mcp.kujo` for read-only tools.",
+		"Review drafts, public metadata and links before publishing.", stop], "\n")
+	next := block + "\n"
+	if contains(text, start) || contains(text, stop) {
+		head := split(text, start)
+		tail := split(text, stop)
+		if len(head) != 2 || len(tail) != 2 || index_of(text, stop) < index_of(text, start) {
+			publishing_error("Ambiguous managed block in AGENTS.md")
+		}
+		next = head[0] + block + tail[1]
+	} else if len(text) > 0 {
+		next = text + "\n\n" + next
+	}
+	if next != text { write_file_atomic_beneath(".", path, next, true) }
+}
+
+func append_document(path, site, route, title, parsed) {
+	meta := parsed["meta"]
+	if meta["draft"] || meta["search_exclude"] { return null }
+	append_file(path, "\n## " + title + "\n\n" + route_absolute_url(site, route) + "\n\n" + parsed["body"] + "\n")
+}
+
+func archive_link(base, route, label) {
+	return "<li><a href=\"" + html_escape(base + route) + "\">" + html_escape(label) + "</a></li>"
+}
+
+func archive_page(settings, route, title, links, navigation, sitemap) {
+	dir := path_join(settings["output"], route)
+	if path_exists(path_join(dir, "index.html")) || (!settings["no_aliases"] && path_exists(path_join(settings["output"], substring(route, 0, len(route)-1) + ".html"))) {
+		publishing_error("Taxonomy archive conflicts with existing route " + route)
+	}
+	label := html_escape(title)
+	html := "<!doctype html><html><head><meta charset=\"utf-8\"><title>" + label + "</title></head><body><main><h1>" + label + "</h1><ul>" + join(links, "\n") + "</ul>" + navigation + "</main></body></html>"
+	write_route_page(settings["output"], route, html, !settings["no_aliases"])
+	if len(sitemap) > 0 { append_file(sitemap, sitemap_url_entry(settings["site_url"], route, "", "")) }
+}
+
+func archive_route(prefix, page) {
+	if page == 1 { return prefix }
+	return prefix + "page/" + to_string(page) + "/"
+}
+
+func publish_post_extras(settings, records, full_path, sitemap, defaults) {
+	base := site_base_path(settings["site_url"])
+	labels := {}
+	members := {}
+	directories := {}
+	for line in records {
+		post := parse_post_record(line)
+		if len(full_path) > 0 && has_key(post, "source") {
+			file := post["source"]
+			if !ends_with(file, ".md") || path_is_symlink(file) || !path_is_within_root(file, path_join(settings["content"], "posts")) {
+				publishing_error("Invalid full-text source")
+			}
+			parsed := parse_frontmatter(read_file(file), file, defaults, null)
+			append_document(full_path, settings["site_url"], post["route"], post["title"], parsed)
+		}
+		if !settings["taxonomy_archives"] || has_key(post, "groups") == 0 { continue }
+		link := archive_link(base, post["route"], post["title"])
+		for name in keys(post["groups"]) {
+			prefix := clean_slug(name) + "/"
+			for term in merge_unique_strings([], post["groups"][name]) {
+				key := prefix + clean_slug(term) + "/"
+				if has_key(labels, key) == 0 {
+					labels[key] = term
+					members[key] = []
+					directories[prefix] = name
+				} else if labels[key] != term {
+					publishing_error("Ambiguous taxonomy slug " + key)
+				}
+				members[key] = push(members[key], link)
+			}
+		}
+	}
+	size := settings["posts_per_page"]
+	terms := sort(keys(labels))
+	for prefix in sort(keys(directories)) {
+		links := []
+		for key in terms {
+			if starts_with(key, prefix) == false { continue }
+			links = push(links, archive_link(base, key, labels[key]))
+			items := members[key]
+			page := 1
+			offset := 0
+			loop {
+				end := offset + size
+				if end > len(items) { end = len(items) }
+				nav := []
+				if page > 1 { nav = push(nav, archive_link(base, archive_route(key, page - 1), "Previous")) }
+				if end < len(items) { nav = push(nav, archive_link(base, archive_route(key, page + 1), "Next")) }
+				archive_page(settings, archive_route(key, page), labels[key], slice(items, offset, end), "<nav><ul>" + join(nav, "") + "</ul></nav>", sitemap)
+				if end == len(items) { break }
+				page = page + 1
+				offset = end
+			}
+		}
+		archive_page(settings, prefix, taxonomy_label(directories[prefix]), links, "", sitemap)
+	}
+}
+
+func parse_frontmatter(content, source_file, defaults, schema) {
 	fields := {}
 	body := trim(content)
 
@@ -697,6 +838,7 @@ func parse_frontmatter(content, source_file, defaults) {
 		}
 
 		if !has_closing_delimiter {
+			if schema != null { publishing_error("Invalid frontmatter in " + source_file) }
 			print("Warning: Unclosed frontmatter delimiter in " + source_file + " (line 1).")
 		} else {
 			frontmatter_text := trim(join(slice(lines, 1, closing_line), "\n"))
@@ -706,14 +848,21 @@ func parse_frontmatter(content, source_file, defaults) {
 					parsed := parse_yaml(frontmatter_text)
 					if is_dict(parsed) {
 						fields = parsed
+					} else if schema != null {
+						publishing_error("Expected frontmatter object in " + source_file)
 					}
 				} except err {
+					if schema != null { publishing_error("Invalid frontmatter in " + source_file) }
 					print("Warning: Could not parse frontmatter in " + source_file + " (line 1).")
 				}
 			}
 		}
 	}
 
+	if schema != null {
+		check := json_schema_validate(fields, schema)
+		if !check["valid"] { publishing_error(source_file + " " + to_json(check["errors"])) }
+	}
 	# Defaults are already normalized. Only convert supplied YAML fields.
 	meta := {...defaults, ...fields}
 	if has_key(fields, "draft") { meta["draft"] = parse_bool_value(fields["draft"], false) }
@@ -3752,6 +3901,21 @@ func apply_cli_overrides(settings, cli_args) {
 			i := i + 1
 			continue
 		}
+		if token == "--taxonomy-archives" {
+			settings["taxonomy_archives"] = true
+			i := i + 1
+			continue
+		}
+		if token == "--llms-full" {
+			settings["llms_full"] = true
+			i := i + 1
+			continue
+		}
+		if token == "--generate-agents" {
+			settings["generate_agents"] = true
+			i := i + 1
+			continue
+		}
 		if token == "--watch" {
 			settings["watch"] = true
 			i := i + 1
@@ -3820,6 +3984,7 @@ func apply_cli_overrides(settings, cli_args) {
 			{"flag": "--site-tagline", "key": "site_tagline"},
 			{"flag": "--site-url", "key": "site_url"},
 			{"flag": "--robots", "key": "robots"},
+			{"flag": "--content-schema", "key": "content_schema"},
 			{"flag": "--llms", "key": "llms"},
 			{"flag": "--blog-slug", "key": "blog_slug"},
 			{"flag": "--phase", "key": "phase"},
@@ -3940,6 +4105,9 @@ func normalize_settings(settings) {
 	settings["sort_by"] = sort_by
 
 	bool_specs := [
+		{"key": "taxonomy_archives", "fallback": false},
+		{"key": "llms_full", "fallback": false},
+		{"key": "generate_agents", "fallback": false},
 		{"key": "watch", "fallback": false},
 		{"key": "minify", "fallback": false},
 		{"key": "download_remote_images", "fallback": false},
@@ -4076,6 +4244,21 @@ func normalize_settings(settings) {
 		}
 
 		source_paths := [settings["content"], settings["templates"], settings["assets"]]
+		if type(settings["content_schema"]) != "string" {
+			result["errors"] = push(result["errors"], "Expected a JSON file path for content_schema")
+		} else if len(settings["content_schema"]) > 0 {
+			source_paths = push(source_paths, settings["content_schema"])
+		}
+		if settings["watch"] {
+			cache_root := absolute_config_path(".kujo-ssg-cache")
+			for source in source_paths {
+				path := absolute_config_path(source)
+				if cache_root == path || starts_with(path, cache_root + "/") || starts_with(cache_root, path + "/") {
+					result["errors"] = push(result["errors"], "Watch cache overlaps project inputs")
+				}
+			}
+			source_paths = push(source_paths, ".kujo-ssg-cache")
+		}
 		if !path_is_dir(settings["assets"]) {
 			source_paths = push(source_paths, "static")
 		}
@@ -4113,6 +4296,15 @@ func copy_assets(settings) {
 
 func build_site(settings, shared_posts) {
 	defaults := frontmatter_defaults()
+	schemas := content_schemas(settings["content_schema"])
+	post_schema := schema_for(schemas, "posts")
+	page_schema := schema_for(schemas, "pages")
+	archives := settings["taxonomy_archives"]
+	full_text := settings["llms_full"] && settings["llms"] == "public" && !settings["no_aux"] && len(settings["site_url"]) > 0
+	full_path := ""
+	if full_text { full_path = path_join(settings["output"], "llms-full.txt") }
+	incremental := settings["watch"] && !settings["download_remote_images"]
+	reused := 0
 	public_base := site_base_path(settings["site_url"])
 	build_start := performance_now()
 	output_dir := settings["output"]
@@ -4178,6 +4370,7 @@ func build_site(settings, shared_posts) {
 
 	ensure_dir(output_dir)
 
+	if do_finalize && full_text { write_file(full_path, "# " + settings["site_title"] + "\n") }
 	layout_fallback := "<!DOCTYPE html><html lang=\"{{lang}}\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><title>{{page_title}}</title><meta name=\"description\" content=\"{{meta_description}}\"><meta name=\"keywords\" content=\"{{seo_keywords}}\"><meta name=\"author\" content=\"{{author_meta}}\">{{canonical_tag}}<meta property=\"og:title\" content=\"{{seo_title}}\"><meta property=\"og:description\" content=\"{{seo_description}}\"><meta property=\"og:url\" content=\"{{og_url}}\"><meta property=\"og:type\" content=\"website\">{{og_image_tag}}<meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:title\" content=\"{{seo_title}}\"><meta name=\"twitter:description\" content=\"{{seo_description}}\">{{twitter_image_tag}}<link rel=\"stylesheet\" href=\"{{stylesheet_path}}\"></head><body><a class=\"skip-link\" href=\"#main-content\">Skip to main content</a><header><h1><a href=\"{{home_path}}\">{{site_name}}</a></h1><nav aria-label=\"Primary navigation\"><ul>{{navigation}}</ul></nav></header><main id=\"main-content\">{{content}}</main><footer><p>{{site_tagline}}</p></footer></body></html>"
 	post_fallback := "<article><h1>{{title}}</h1>{{featured_image_html}}<p>{{date}} {{author}}</p><div>{{categories_html}}</div><div>{{tags_html}}</div>{{taxonomies_html}}<section>{{body}}</section></article>"
 	page_fallback := "<article><h1>{{title}}</h1>{{featured_image_html}}<div>{{categories_html}}</div><div>{{tags_html}}</div>{{taxonomies_html}}<section>{{body}}</section></article>"
@@ -4319,7 +4512,7 @@ func build_site(settings, shared_posts) {
 
 		page_file := page_files[page_file_idx]
 		page_file_idx := page_file_idx + 1
-		parsed := parse_frontmatter(read_file(page_file), page_file, defaults)
+		parsed := parse_frontmatter(read_file(page_file), page_file, defaults, page_schema)
 		meta := parsed["meta"]
 		if !settings["drafts"] && parse_bool_value(meta["draft"], false) {
 			continue
@@ -4351,6 +4544,7 @@ func build_site(settings, shared_posts) {
 		page_categories := meta_terms(meta, "categories", categories_lookup)
 		page_tags := meta_terms(meta, "tags", tags_lookup)
 		page_custom_taxonomies_html := custom_taxonomies_html(meta, "pages", taxonomy_lookups, reserved_taxonomy_slots, has_custom_tax_lookups)
+		if do_finalize && full_text { append_document(full_path, site_url, slug + "/", title, parsed) }
 		page_public_taxonomies := {}
 		if settings["webmcp"] && !parse_bool_value(meta["draft"], false) {
 			page_public_taxonomies = resolve_taxonomy_groups(meta, "pages", taxonomy_lookups)
@@ -4431,7 +4625,7 @@ func build_site(settings, shared_posts) {
 
 	# Listings and auxiliary outputs consume sorted records. WebMCP has its
 	# own stream and needs excerpts, but never reads the listing records.
-	need_records := !settings["no_index"] || !settings["no_aux"]
+	need_records := archives || full_text || !settings["no_index"] || !settings["no_aux"]
 	need_excerpt := need_records || settings["webmcp"]
 	post_prefix := blog_prefix
 	if settings["posts_at_root"] {
@@ -4477,7 +4671,7 @@ func build_site(settings, shared_posts) {
 	# Common article templates have no documentation or extension slots.
 	article_template := contains(regex_replace(post_template, "[{][{](title|description|author|date|category|categories|categories_html|tags|tags_html|body)[}][}]", ""), "{{") == 0
 	page_body_only := single_slot(page_template, "{{body}}")
-	plain_posts := !need_excerpt && post_body_only && layout_content_only
+	plain_posts := !incremental && post_schema == null && !need_excerpt && post_body_only && layout_content_only
 
 	built_pages := []
 	storefront_preview_cards := ""
@@ -4630,7 +4824,7 @@ func build_site(settings, shared_posts) {
 				continue
 			}
 		}
-		parsed := parse_frontmatter(source, post_file, defaults)
+		parsed := parse_frontmatter(source, post_file, defaults, post_schema)
 		meta := parsed["meta"]
 		post_is_draft := meta["draft"]
 		if !settings["drafts"] && post_is_draft {
@@ -4685,17 +4879,6 @@ func build_site(settings, shared_posts) {
 			featured_image = process_featured_image_path(featured_image, post_file, settings)
 		}
 
-		post_body_html := docs_body_html(parsed["body"])
-		excerpt := ""
-		if need_excerpt {
-			excerpt = trim(to_string(meta["excerpt"]))
-			if len(excerpt) == 0 {
-				excerpt = excerpt_from_html(post_body_html)
-			} else {
-				excerpt = trim(regex_replace(regex_replace(markdown_to_html(excerpt), "<[^>]+>", " "), "\\s+", " "))
-			}
-		}
-
 		post_date_raw := trim(to_string(meta["date"]))
 		post_date := parse_post_date(post_date_raw)
 		post_date_display := post_date_raw
@@ -4710,125 +4893,159 @@ func build_site(settings, shared_posts) {
 
 		route := post_prefix + slug + "/"
 
-		selected_post_template := post_template
-		custom_template_name := template_override_name(meta["template"], post_file)
-		if len(custom_template_name) > 0 {
-			custom_post_template := path_join(templates_dir, "post-" + custom_template_name + ".html")
-			if site_template_exists(custom_post_template) {
-				selected_post_template := read_file(custom_post_template)
+		post_html := ""
+		excerpt := ""
+		cache_hit := false
+		cache_key := ""
+		cache_file := ""
+		if incremental {
+			cache_key = sha256(env("KUJO_SSG_WATCH_CHILD") + source)
+			cache_file = sha256(post_file) + ".json"
+			cache_path := path_join(".kujo-ssg-cache", cache_file)
+			if path_exists(cache_path) && !path_is_symlink(cache_path) {
+				cached := parse_json(read_file(cache_path))
+				if cached["key"] == cache_key {
+					post_html = cached["html"]
+					excerpt = cached["excerpt"]
+					cache_hit = true
+					reused = reused + 1
+				}
 			}
 		}
-		post_featured_image_url := ""
-		if len(featured_image) > 0 {
-			post_featured_image_url = resolve_media_url(featured_image, route_prefix(route))
-		}
-		post_navigation := ""
-		if layout_has_navigation || contains(selected_post_template, "{{navigation}}") || contains(source, "{{navigation}}") {
-			post_navigation = build_navigation(pages_data, custom_collections, route, settings["blog_slug"])
-		}
-		post_inner := ""
-		post_simple := post_body_only
-		if len(custom_template_name) > 0 {
-			post_simple = single_slot(selected_post_template, "{{body}}")
-		}
-		if post_simple && contains(post_body_html, "{{") == 0 {
-			post_inner = replace(selected_post_template, "{{body}}", post_body_html)
-		} else if article_template && len(custom_template_name) == 0 && contains(post_body_html, "{{") == 0 && contains(to_json([title, description, author_name, post_date_display, categories, tags]), "{{") == 0 {
-			terms := {}
-			if terms_hit {
-				terms = article_terms[terms_key]
+		if !cache_hit {
+			post_body_html := docs_body_html(parsed["body"])
+			if need_excerpt {
+				excerpt = trim(to_string(meta["excerpt"]))
+				if len(excerpt) == 0 {
+					excerpt = excerpt_from_html(post_body_html)
+				} else {
+					excerpt = trim(regex_replace(regex_replace(markdown_to_html(excerpt), "<[^>]+>", " "), "\\s+", " "))
+				}
+			}
+
+			selected_post_template := post_template
+			custom_template_name := template_override_name(meta["template"], post_file)
+			if len(custom_template_name) > 0 {
+				custom_post_template := path_join(templates_dir, "post-" + custom_template_name + ".html")
+				if site_template_exists(custom_post_template) {
+					selected_post_template := read_file(custom_post_template)
+				}
+			}
+			post_featured_image_url := ""
+			if len(featured_image) > 0 {
+				post_featured_image_url = resolve_media_url(featured_image, route_prefix(route))
+			}
+			post_navigation := ""
+			if layout_has_navigation || contains(selected_post_template, "{{navigation}}") || contains(source, "{{navigation}}") {
+				post_navigation = build_navigation(pages_data, custom_collections, route, settings["blog_slug"])
+			}
+			post_inner := ""
+			post_simple := post_body_only
+			if len(custom_template_name) > 0 {
+				post_simple = single_slot(selected_post_template, "{{body}}")
+			}
+			if post_simple && contains(post_body_html, "{{") == 0 {
+				post_inner = replace(selected_post_template, "{{body}}", post_body_html)
+			} else if article_template && len(custom_template_name) == 0 && contains(post_body_html, "{{") == 0 && contains(to_json([title, description, author_name, post_date_display, categories, tags]), "{{") == 0 {
+				terms := {}
+				if terms_hit {
+					terms = article_terms[terms_key]
+				} else {
+					terms = {
+						"categories": categories, "tags": tags,
+						"categories_html": taxonomy_terms_html(categories),
+						"tags_html": taxonomy_terms_html(tags)
+					}
+					if article_terms_count < 64 && len(terms_key) <= 1024 {
+						article_terms[terms_key] = terms
+						article_terms_count := article_terms_count + 1
+					}
+				}
+				post_inner = replace(selected_post_template, "{{title}}", xml_escape(title))
+				post_inner = replace(post_inner, "{{author}}", xml_escape(author_name))
+				post_inner = replace(post_inner, "{{date}}", xml_escape(post_date_display))
+				post_inner = replace(post_inner, "{{categories_html}}", terms["categories_html"])
+				post_inner = replace(post_inner, "{{tags_html}}", terms["tags_html"])
+				if contains(selected_post_template, "{{description}}") {
+					post_inner = replace(post_inner, "{{description}}", xml_escape(description))
+				}
+				if contains(selected_post_template, "{{category}}") {
+					post_inner = replace(post_inner, "{{category}}", template_text(category_text))
+				}
+				if contains(selected_post_template, "{{categories}}") {
+					post_inner = replace(post_inner, "{{categories}}", xml_escape(join(categories, ", ")))
+				}
+				if contains(selected_post_template, "{{tags}}") {
+					post_inner = replace(post_inner, "{{tags}}", xml_escape(join(tags, ", ")))
+				}
+				post_inner = replace(post_inner, "{{body}}", post_body_html)
 			} else {
-				terms = {
-					"categories": categories, "tags": tags,
+				color_terms := meta_terms(meta, "color", color_lookup)
+				post_custom_taxonomies_html := custom_taxonomies_html(meta, "posts", taxonomy_lookups, reserved_taxonomy_slots, has_custom_tax_lookups)
+				post_meta_for_docs := {
+					"section": trim(to_string(meta["section"])),
+					"audience": trim(to_string(meta["audience"])),
+					"difficulty": trim(to_string(meta["difficulty"])),
+					"status": trim(to_string(meta["status"])),
+					"version": trim(to_string(meta["version"])),
+					"last_updated": trim(to_string(meta["last_updated"])),
+					"date": post_date_raw
+				}
+
+				post_inner = apply_template(selected_post_template, {
+					"title": template_text(title),
+					"description": template_text(description),
+					"author": template_text(author_name),
+					"date": template_text(post_date_display),
+					"section": template_text(meta["section"]),
+					"audience": template_text(meta["audience"]),
+					"difficulty": template_text(meta["difficulty"]),
+					"status": template_text(meta["status"]),
+					"version": template_text(meta["version"]),
+					"last_updated": template_text(meta["last_updated"]),
+					"prerequisites_html": docs_list_html(meta["prerequisites"], "docs-prerequisites-list"),
+					"docs_meta_html": docs_meta_html(post_meta_for_docs),
+					"toc": docs_toc_html(parsed["body"]),
+					"previous": template_text(meta["previous"]),
+					"next": template_text(meta["next"]),
+					"prev_next_html": docs_prev_next_html(meta["previous"], meta["next"]),
+					"navigation": post_navigation,
+					"category": template_text(category_text),
+					"categories": template_text(join(categories, ", ")),
 					"categories_html": taxonomy_terms_html(categories),
-					"tags_html": taxonomy_terms_html(tags)
-				}
-				if article_terms_count < 64 && len(terms_key) <= 1024 {
-					article_terms[terms_key] = terms
-					article_terms_count := article_terms_count + 1
-				}
-			}
-			post_inner = replace(selected_post_template, "{{title}}", xml_escape(title))
-			post_inner = replace(post_inner, "{{author}}", xml_escape(author_name))
-			post_inner = replace(post_inner, "{{date}}", xml_escape(post_date_display))
-			post_inner = replace(post_inner, "{{categories_html}}", terms["categories_html"])
-			post_inner = replace(post_inner, "{{tags_html}}", terms["tags_html"])
-			if contains(selected_post_template, "{{description}}") {
-				post_inner = replace(post_inner, "{{description}}", xml_escape(description))
-			}
-			if contains(selected_post_template, "{{category}}") {
-				post_inner = replace(post_inner, "{{category}}", template_text(category_text))
-			}
-			if contains(selected_post_template, "{{categories}}") {
-				post_inner = replace(post_inner, "{{categories}}", xml_escape(join(categories, ", ")))
-			}
-			if contains(selected_post_template, "{{tags}}") {
-				post_inner = replace(post_inner, "{{tags}}", xml_escape(join(tags, ", ")))
-			}
-			post_inner = replace(post_inner, "{{body}}", post_body_html)
-		} else {
-			color_terms := meta_terms(meta, "color", color_lookup)
-			post_custom_taxonomies_html := custom_taxonomies_html(meta, "posts", taxonomy_lookups, reserved_taxonomy_slots, has_custom_tax_lookups)
-			post_meta_for_docs := {
-				"section": trim(to_string(meta["section"])),
-				"audience": trim(to_string(meta["audience"])),
-				"difficulty": trim(to_string(meta["difficulty"])),
-				"status": trim(to_string(meta["status"])),
-				"version": trim(to_string(meta["version"])),
-				"last_updated": trim(to_string(meta["last_updated"])),
-				"date": post_date_raw
+					"tags": template_text(join(tags, ", ")),
+					"tags_html": taxonomy_terms_html(tags),
+					"colors_html": taxonomy_terms_html(color_terms),
+					"taxonomies_html": post_custom_taxonomies_html,
+					"featured_image_html": featured_image_html_tag(post_featured_image_url, title),
+					"body": post_body_html
+				})
 			}
 
-			post_inner = apply_template(selected_post_template, {
-				"title": template_text(title),
-				"description": template_text(description),
-				"author": template_text(author_name),
-				"date": template_text(post_date_display),
-				"section": template_text(meta["section"]),
-				"audience": template_text(meta["audience"]),
-				"difficulty": template_text(meta["difficulty"]),
-				"status": template_text(meta["status"]),
-				"version": template_text(meta["version"]),
-				"last_updated": template_text(meta["last_updated"]),
-				"prerequisites_html": docs_list_html(meta["prerequisites"], "docs-prerequisites-list"),
-				"docs_meta_html": docs_meta_html(post_meta_for_docs),
-				"toc": docs_toc_html(parsed["body"]),
-				"previous": template_text(meta["previous"]),
-				"next": template_text(meta["next"]),
-				"prev_next_html": docs_prev_next_html(meta["previous"], meta["next"]),
-				"navigation": post_navigation,
-				"category": template_text(category_text),
-				"categories": template_text(join(categories, ", ")),
-				"categories_html": taxonomy_terms_html(categories),
-				"tags": template_text(join(tags, ", ")),
-				"tags_html": taxonomy_terms_html(tags),
-				"colors_html": taxonomy_terms_html(color_terms),
-				"taxonomies_html": post_custom_taxonomies_html,
-				"featured_image_html": featured_image_html_tag(post_featured_image_url, title),
-				"body": post_body_html
-			})
+			post_html = render_layout(
+				layout_template,
+				settings,
+				route,
+				title,
+				description,
+				post_navigation,
+				post_inner,
+				{
+					"seo_title": seo_title,
+					"seo_description": seo_description,
+					"seo_keywords": keywords,
+					"lang": lang,
+					"canonical": canonical,
+					"featured_image": featured_image,
+					"author": author_name,
+					"og_type": "article",
+					"published_iso": post_date["iso"]
+				}
+			)
+			if incremental {
+				write_file_atomic_beneath(".kujo-ssg-cache", cache_file, to_json({"key": cache_key, "html": post_html, "excerpt": excerpt}), true)
+			}
 		}
-
-		post_html := render_layout(
-			layout_template,
-			settings,
-			route,
-			title,
-			description,
-			post_navigation,
-			post_inner,
-			{
-				"seo_title": seo_title,
-				"seo_description": seo_description,
-				"seo_keywords": keywords,
-				"lang": lang,
-				"canonical": canonical,
-				"featured_image": featured_image,
-				"author": author_name,
-				"og_type": "article",
-				"published_iso": post_date["iso"]
-			}
-		)
 		write_route_page(output_dir, route, post_html, make_aliases)
 
 		if want_sitemap {
@@ -4844,14 +5061,23 @@ func build_site(settings, shared_posts) {
 
 			order_val := meta["order"]
 			post_sort_key := post_sort_prefix(settings["sort_by"], post_date["sort_key"], title, author_name, order_val)
-			post_record := post_sort_key + "\t" + encode_post_record_field(route) + "\t" + to_json({
+			payload := {
 				"route": route,
 				"title": title,
 				"excerpt": excerpt,
 				"featured_image": featured_image,
 				"tags": tags,
 				"date_rfc822": post_date["rfc822"]
-			})
+			}
+			if archives && !post_is_draft && !meta["search_exclude"] {
+				if len(tax_lookup_keys) == 0 && len(keys(meta["taxonomies"])) == 0 && len(trim(to_string(meta["category"]))) == 0 {
+					payload["groups"] = {"tags": tags, "categories": categories}
+				} else {
+					payload["groups"] = resolve_taxonomy_groups(meta, "posts", taxonomy_lookups)
+				}
+			}
+			if full_text && !post_is_draft && !meta["search_exclude"] { payload["source"] = post_file }
+			post_record := post_sort_key + "\t" + encode_post_record_field(route) + "\t" + to_json(payload)
 			post_records = push(post_records, post_record)
 		}
 		if settings["webmcp"] && !post_is_draft {
@@ -4904,6 +5130,7 @@ func build_site(settings, shared_posts) {
 	}
 	flush_post_fragments(sitemap_tmp, post_sitemap, records_tmp, post_records, webmcp_records_tmp, post_public)
 
+	if incremental && do_posts { print("Cached posts reused: " + to_string(reused)) }
 	# Posts phase: this worker rendered its stripe of posts and wrote its shard
 	# record/sitemap temp files. The finalize phase assembles everything else.
 	if phase == "posts" {
@@ -4981,7 +5208,7 @@ func build_site(settings, shared_posts) {
 
 			item_file := collection_files[collection_file_idx]
 			collection_file_idx := collection_file_idx + 1
-			parsed := parse_frontmatter(read_file(item_file), item_file, defaults)
+			parsed := parse_frontmatter(read_file(item_file), item_file, defaults, schema_for(schemas, collection_slug))
 			meta := parsed["meta"]
 			item_is_draft := parse_bool_value(meta["draft"], false)
 			if !settings["drafts"] && item_is_draft {
@@ -5115,6 +5342,7 @@ func build_site(settings, shared_posts) {
 				}
 			)
 			write_route_page(output_dir, route, item_html, make_aliases)
+			if full_text { append_document(full_path, site_url, route, title, parsed) }
 
 			if want_sitemap {
 				append_file(sitemap_tmp, sitemap_url_entry(site_url, route, item_date["iso"], blog_prefix))
@@ -5338,6 +5566,11 @@ func build_site(settings, shared_posts) {
 		}
 	}
 
+	if archives || full_text {
+		archive_map := ""
+		if want_sitemap { archive_map = sitemap_tmp }
+		publish_post_extras(settings, posts_sorted, full_path, archive_map, defaults)
+	}
 	if !settings["no_aux"] {
 		if len(site_url) > 0 {
 			rss_items := ""
@@ -5561,6 +5794,78 @@ func build_parallel(settings) {
 	print("Parallel build complete in " + elapsed_seconds(start, finished) + "s (" + label + " shards, " + label + " concurrency)")
 }
 
+# Watch a trusted project from its root. Child builds isolate failures so a
+# malformed edit cannot terminate the watcher. Hash bytes even on coarse clocks.
+func input_digest(path, skip_posts) {
+	if !path_exists(path) || path_is_symlink(path) { return "-" }
+	if path_is_file(path) { return sha256_file(path) }
+	parts := []
+	for name in sort(list_dir(path)) {
+		if skip_posts && name == "posts" { continue }
+		parts = push(parts, [name, input_digest(path_join(path, name), false)])
+	}
+	return sha256(to_json(parts))
+}
+
+func watch_project(settings, cli) {
+	if settings["phase"] != "full" && settings["phase"] != "parallel" {
+		publishing_error("Watch requires a complete build")
+	}
+	if !path_is_file("build.kujo") { publishing_error("Run --watch from the SSG project root") }
+	bin := trim(env("KUJO_BIN"))
+	if len(bin) == 0 { bin = "kujo" }
+	command := [bin, "run", "build.kujo", "--"]
+	for arg in cli { command = push(command, arg) }
+	# Pin the destructive output target for the life of this watcher.
+	command = push(command, "--output=" + settings["output"])
+	if !contains(cli, "--watch") { command = push(command, "--watch") }
+	cache := ".kujo-ssg-cache"
+	if contains(list_dir("."), cache) && path_is_symlink(cache) { publishing_error("Unsafe watch cache") }
+	ensure_dir(cache)
+	session := to_string(current_timestamp())
+	previous := ""
+	loop {
+		try {
+			fresh := load_config(default_settings())
+			resolved := apply_cli_overrides(fresh["settings"], cli)
+			normalized := normalize_settings(resolved["settings"])
+			if len(normalized["errors"]) == 0 && len(fresh["errors"]) == 0 {
+				settings = normalized["settings"]
+			}
+			parts := [session, input_digest(settings["content"], true)]
+			for path in ["build.kujo", "kujo-ssg.yml", "kujo-ssg.yaml", "kujo-ssg.json", settings["templates"], settings["assets"], "static", settings["content_schema"]] {
+				if type(path) == "string" && len(path) > 0 { parts = push(parts, input_digest(path, false)) }
+			}
+			deps := sha256(to_json(parts))
+			snapshot := deps + input_digest(path_join(settings["content"], "posts"), false)
+			if snapshot != previous {
+				state := {"status": "building", "started_ms": current_timestamp()}
+				write_file_atomic_beneath(cache, "diagnostics.json", to_json(state), true)
+				result := spawn_process(command, {"inherit_env": true, "env": {"KUJO_SSG_WATCH_CHILD": deps}, "timeout_ms": 300000, "max_output_bytes": 65536})
+				if result.cancelled { return null }
+				message := trim(result.stdout + "\n" + result.stderr)
+				print(message)
+				state["status"] = "failed"
+				if result.success { state["status"] = "ok" }
+				state["finished_ms"] = current_timestamp()
+				state["message"] = message
+				state["exitcode"] = result.exitcode
+				write_file_atomic_beneath(cache, "diagnostics.json", to_json(state), true)
+				previous = snapshot
+			}
+		} except err {
+			print("Watch error: " + safe_error_text(err))
+		}
+		# The runtime delivers SIGINT/SIGTERM through child process cancellation.
+		if path_exists("/bin/sleep") {
+			pause := spawn_process(["/bin/sleep", "0.5"], {"timeout_ms": 5000})
+			if pause.cancelled { return null }
+		} else {
+			sleep(500)
+		}
+	}
+}
+
 func report_build_errors(errors, inspect_config) {
 	if inspect_config {
 		print(to_json({"schema_version": "kujo-ssg-config/v1", "ok": false, "errors": errors}))
@@ -5631,10 +5936,15 @@ if inspect_config {
 	exit(0)
 }
 if settings["watch"] {
-	print("Warning: --watch is currently not implemented.")
+	if len(env("KUJO_SSG_WATCH_CHILD")) == 0 {
+		watch_project(settings, cli_args)
+		exit(0)
+	}
 }
 if settings["phase"] == "parallel" {
 	build_parallel(settings)
 } else {
 	build_site(settings, null)
 }
+
+if settings["generate_agents"] && (settings["phase"] == "full" || settings["phase"] == "parallel" || settings["phase"] == "finalize") { manage_agents() }

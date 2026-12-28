@@ -71,7 +71,7 @@ Initial parity list:
 - [ ] --site-url
 - [ ] --robots
 - [ ] --llms
-- [ ] --watch (reserved behavior documented)
+- [x] --watch with incremental post rendering and local build diagnostics
 - [ ] --minify
 - [ ] --download-remote-images
 - [ ] --blog-slug
