@@ -139,4 +139,13 @@ for (const post of posts) {
   assert.deepEqual(post.taxonomies.tags, ['common', 'topic-' + id % 3])
 }
 JS
+# Eleven pages split unevenly across four workers. Compare ordered fragments
+# and every paginated route with the single-worker result.
+run_expect_success "${parallel[@]}" 4 4 --site-url https://example.org --posts-per-page 25 --output ranges
+for path in llms.txt feed/index.xml .well-known/kujo-site-index.json page blog/page index.html blog/index.html; do
+	diff -r "batched/$path" "ranges/$path"
+done
+diff <(grep '/page/' batched/sitemap.xml) <(grep '/page/' ranges/sitemap.xml)
+assert_file_contains ranges/blog/post-257/index.html '<span class="tag">topic-2</span>'
+assert_file_not_contains ranges/blog/post-257/index.html '<span class="tag">topic-1</span>'
 echo 'Render path checks passed'

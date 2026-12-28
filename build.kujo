@@ -160,6 +160,7 @@ func is_integer_text(value) {
 
 func trim_quotes(value) {
 	clean := trim(value)
+	if contains(clean, "\"") == 0 && contains(clean, "'") == 0 { return clean }
 	if len(clean) >= 2 {
 		if starts_with(clean, "\"") && ends_with(clean, "\"") {
 			clean := substring(clean, 1, len(clean) - 1)
@@ -673,7 +674,7 @@ func frontmatter_defaults() {
 }
 
 func parse_frontmatter(content, source_file, defaults) {
-	meta := defaults
+	fields := {}
 	body := trim(content)
 
 	# Only complete delimiter lines delimit frontmatter. This preserves literal
@@ -704,7 +705,7 @@ func parse_frontmatter(content, source_file, defaults) {
 				try {
 					parsed := parse_yaml(frontmatter_text)
 					if is_dict(parsed) {
-						meta = {...meta, ...parsed}
+						fields = parsed
 					}
 				} except err {
 					print("Warning: Could not parse frontmatter in " + source_file + " (line 1).")
@@ -713,18 +714,16 @@ func parse_frontmatter(content, source_file, defaults) {
 		}
 	}
 
-	# Normalize the known fields in one merge, retaining extension metadata.
-	meta = {
-		...meta,
-		"draft": parse_bool_value(meta["draft"], false),
-		"nav_hide": parse_bool_value(meta["nav_hide"], false),
-		"search_exclude": parse_bool_value(meta["search_exclude"], false),
-		"order": parse_int_value(meta["order"], 1000),
-		"prerequisites": to_string_array(meta["prerequisites"]),
-		"tags": to_string_array(meta["tags"]),
-		"categories": to_string_array(meta["categories"]),
-		"taxonomies": normalize_taxonomies_map(meta["taxonomies"])
-	}
+	# Defaults are already normalized. Only convert supplied YAML fields.
+	meta := {...defaults, ...fields}
+	if has_key(fields, "draft") { meta["draft"] = parse_bool_value(fields["draft"], false) }
+	if has_key(fields, "nav_hide") { meta["nav_hide"] = parse_bool_value(fields["nav_hide"], false) }
+	if has_key(fields, "search_exclude") { meta["search_exclude"] = parse_bool_value(fields["search_exclude"], false) }
+	if has_key(fields, "order") { meta["order"] = parse_int_value(fields["order"], 1000) }
+	if has_key(fields, "prerequisites") { meta["prerequisites"] = to_string_array(fields["prerequisites"]) }
+	if has_key(fields, "tags") { meta["tags"] = to_string_array(fields["tags"]) }
+	if has_key(fields, "categories") { meta["categories"] = to_string_array(fields["categories"]) }
+	if has_key(fields, "taxonomies") { meta["taxonomies"] = normalize_taxonomies_map(fields["taxonomies"]) }
 
 	return {
 		"meta": meta,
@@ -770,6 +769,7 @@ func template_text(value) {
 }
 
 func normalize_lang(value) {
+	if value == "en" { return "en" }
 	lang := to_lower(trim(to_string(value)))
 	lang = replace(lang, "_", "-")
 	lang = regex_replace(lang, "[^a-z0-9-]", "")
@@ -1062,6 +1062,166 @@ func check_public_keys(ids, urls) {
 		}
 		i := i + 1
 	}
+}
+
+# Each range owns distinct listing routes. Return ordered fragments so
+# workers never append concurrently to the sitemap or Markdown directory.
+async func publish_listings(context, posts_sorted, first_page, last_page) {
+	return write_listing_range(context, posts_sorted, first_page, last_page)
+}
+
+func write_listing_range(context, posts_sorted, first_page, last_page) {
+	settings := context["settings"]
+	site_url := context["site_url"]
+	output_dir := context["output_dir"]
+	blog_prefix := context["blog_prefix"]
+	want_sitemap := context["want_sitemap"]
+	make_aliases := context["make_aliases"]
+	collect_links := context["collect_links"]
+	total_pages := context["total_pages"]
+	total_posts := context["total_posts"]
+	layout_has_navigation := context["layout_has_navigation"]
+	layout_template := context["layout_template"]
+	home_listing_template := context["home_listing_template"]
+	blog_listing_template := context["blog_listing_template"]
+	pages_data := context["pages_data"]
+	custom_collections := context["custom_collections"]
+	storefront_preview_cards := context["storefront_preview_cards"]
+	location_preview_cards := context["location_preview_cards"]
+	featured_posts_cards := context["featured_posts_cards"]
+	urls := []
+	post_links := []
+	page_num := first_page
+	loop {
+		if page_num > last_page {
+			break
+		}
+
+		start_idx := (page_num - 1) * settings["posts_per_page"]
+		end_idx := start_idx + settings["posts_per_page"]
+		if end_idx > total_posts {
+			end_idx := total_posts
+		}
+
+		cards := ""
+		i := start_idx
+		loop {
+			if i >= end_idx {
+				break
+			}
+			post := parse_post_record(posts_sorted[i])
+			if collect_links {
+				post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
+			}
+			cards := cards + listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article")
+			i := i + 1
+		}
+
+		index_posts_html := "<ul class=\"card-grid\">" + cards + "</ul>"
+		index_pagination := build_pagination_links(page_num, total_pages, "")
+		index_content := "<main class=\"container max-w-2xl m-auto py-10 px-4\" id=\"main-content\"><h1 class=\"text-6xl font-bold mb-8 pb-8 text-links font-heading-bold border-b border-primary page-title\">" + html_escape(settings["site_title"]) + "</h1>" + index_posts_html + index_pagination + "</main>"
+		if len(home_listing_template) > 0 {
+			storefront_preview := storefront_preview_cards
+			location_preview := location_preview_cards
+			if len(location_preview) == 0 {
+				location_preview = storefront_preview
+			}
+			index_content = apply_template(home_listing_template, {
+				"title": template_text(settings["site_title"]),
+				"description": template_text(settings["site_tagline"]),
+				"cards": cards,
+				"items": cards,
+				"posts": cards,
+				"featured_posts_html": featured_posts_cards,
+				"featured_storefronts_html": storefront_preview,
+				"featured_locations_html": location_preview,
+				"posts_html": index_posts_html,
+				"pagination": index_pagination,
+				"page_number": page_num,
+				"total_pages": total_pages,
+				"blog_slug": settings["blog_slug"]
+			})
+		}
+
+		index_route := ""
+		if page_num > 1 {
+			index_route := "page/" + to_string(page_num) + "/"
+		}
+
+		index_navigation := ""
+		if layout_has_navigation || contains(index_content, "{{navigation}}") {
+			index_navigation = build_navigation(pages_data, custom_collections, index_route, settings["blog_slug"])
+		}
+		index_html := render_layout(
+			layout_template,
+			settings,
+			index_route,
+			settings["site_title"],
+			settings["site_tagline"],
+			index_navigation,
+			index_content,
+			{
+				"seo_title": settings["site_title"],
+				"seo_description": settings["site_tagline"],
+				"lang": "en"
+			}
+		)
+		write_route_page(output_dir, index_route, index_html, make_aliases)
+		if want_sitemap {
+			urls = push(urls, sitemap_url_entry(site_url, index_route, "", blog_prefix))
+		}
+
+		if len(settings["blog_slug"]) > 0 {
+			blog_route := settings["blog_slug"] + "/"
+			if page_num > 1 {
+				blog_route := settings["blog_slug"] + "/page/" + to_string(page_num) + "/"
+			}
+
+			blog_posts_html := "<ul class=\"card-grid\">" + cards + "</ul>"
+			blog_pagination := build_pagination_links(page_num, total_pages, settings["blog_slug"] + "/")
+			blog_content := "<main class=\"container max-w-2xl m-auto py-10 px-4\" id=\"main-content\"><h1 class=\"text-6xl font-bold mb-8 pb-8 text-links font-heading-bold border-b border-primary page-title\">Blog</h1>" + blog_posts_html + blog_pagination + "</main>"
+			if len(blog_listing_template) > 0 {
+				blog_content = apply_template(blog_listing_template, {
+					"title": "Blog",
+					"description": template_text(settings["site_tagline"]),
+					"cards": cards,
+					"items": cards,
+					"posts": cards,
+					"posts_html": blog_posts_html,
+					"pagination": blog_pagination,
+					"page_number": page_num,
+					"total_pages": total_pages,
+					"blog_slug": settings["blog_slug"]
+				})
+			}
+
+			blog_navigation := ""
+			if layout_has_navigation || contains(blog_content, "{{navigation}}") {
+				blog_navigation = build_navigation(pages_data, custom_collections, blog_route, settings["blog_slug"])
+			}
+			blog_html := render_layout(
+				layout_template,
+				settings,
+				blog_route,
+				"Blog - " + settings["site_title"],
+				settings["site_tagline"],
+				blog_navigation,
+				blog_content,
+				{
+					"seo_title": "Blog",
+					"seo_description": settings["site_tagline"],
+					"lang": "en"
+				}
+			)
+			write_route_page(output_dir, blog_route, blog_html, make_aliases)
+			if want_sitemap {
+				urls = push(urls, sitemap_url_entry(site_url, blog_route, "", blog_prefix))
+			}
+		}
+
+		page_num := page_num + 1
+	}
+	return {"urls": join(urls, ""), "links": join(post_links, "")}
 }
 
 async func publish_index(settings, pages_data, custom_collections, record_paths) {
@@ -4375,6 +4535,8 @@ func build_site(settings) {
 	post_records := []
 	post_public := []
 	# A bounded worker-local cache for recurring taxonomy combinations.
+	article_terms := {}
+	article_terms_count := 0
 	post_projections := {}
 	projection_count := 0
 	post_file_idx := shard
@@ -4425,10 +4587,23 @@ func build_site(settings) {
 		}
 
 		author_name := resolve_lookup(meta["author"], authors_lookup, "Unknown Author")
-		categories := meta_terms(meta, "categories", categories_lookup)
-		tags := meta_terms(meta, "tags", tags_lookup)
-		color_terms := meta_terms(meta, "color", color_lookup)
-		post_custom_taxonomies_html := custom_taxonomies_html(meta, "posts", taxonomy_lookups, reserved_taxonomy_slots, has_custom_tax_lookups)
+		# The lookup tables are constant within this worker. Cache normalized
+		# terms and their escaped spans together for common article templates.
+		terms_key := ""
+		terms_hit := false
+		if article_template {
+			terms_key = to_json([meta["categories"], meta["tags"], trim(to_string(meta["category"]))])
+			terms_hit = has_key(article_terms, terms_key)
+		}
+		categories := []
+		tags := []
+		if terms_hit {
+			categories = article_terms[terms_key]["categories"]
+			tags = article_terms[terms_key]["tags"]
+		} else {
+			categories = meta_terms(meta, "categories", categories_lookup)
+			tags = meta_terms(meta, "tags", tags_lookup)
+		}
 
 		description := trim(to_string(meta["description"]))
 		if len(description) == 0 {
@@ -4443,7 +4618,9 @@ func build_site(settings) {
 		lang := normalize_lang(meta["lang"])
 		canonical := trim(to_string(meta["canonical"]))
 		featured_image := trim(to_string(meta["featured_image"]))
-		featured_image = process_featured_image_path(featured_image, post_file, settings)
+		if len(featured_image) > 0 {
+			featured_image = process_featured_image_path(featured_image, post_file, settings)
+		}
 
 		post_body_html := docs_body_html(parsed["body"])
 		excerpt := ""
@@ -4494,19 +4671,41 @@ func build_site(settings) {
 		if post_simple && contains(post_body_html, "{{") == 0 {
 			post_inner = replace(selected_post_template, "{{body}}", post_body_html)
 		} else if article_template && len(custom_template_name) == 0 && contains(post_body_html, "{{") == 0 && contains(to_json([title, description, author_name, post_date_display, categories, tags]), "{{") == 0 {
-			post_inner = apply_template(selected_post_template, {
-				"title": template_text(title),
-				"description": template_text(description),
-				"author": template_text(author_name),
-				"date": template_text(post_date_display),
-				"category": template_text(category_text),
-				"categories": template_text(join(categories, ", ")),
-				"categories_html": taxonomy_terms_html(categories),
-				"tags": template_text(join(tags, ", ")),
-				"tags_html": taxonomy_terms_html(tags),
-				"body": post_body_html
-			})
+			terms := {}
+			if terms_hit {
+				terms = article_terms[terms_key]
+			} else {
+				terms = {
+					"categories": categories, "tags": tags,
+					"categories_html": taxonomy_terms_html(categories),
+					"tags_html": taxonomy_terms_html(tags)
+				}
+				if article_terms_count < 64 && len(terms_key) <= 1024 {
+					article_terms[terms_key] = terms
+					article_terms_count := article_terms_count + 1
+				}
+			}
+			post_inner = replace(selected_post_template, "{{title}}", xml_escape(title))
+			post_inner = replace(post_inner, "{{author}}", xml_escape(author_name))
+			post_inner = replace(post_inner, "{{date}}", xml_escape(post_date_display))
+			post_inner = replace(post_inner, "{{categories_html}}", terms["categories_html"])
+			post_inner = replace(post_inner, "{{tags_html}}", terms["tags_html"])
+			if contains(selected_post_template, "{{description}}") {
+				post_inner = replace(post_inner, "{{description}}", xml_escape(description))
+			}
+			if contains(selected_post_template, "{{category}}") {
+				post_inner = replace(post_inner, "{{category}}", template_text(category_text))
+			}
+			if contains(selected_post_template, "{{categories}}") {
+				post_inner = replace(post_inner, "{{categories}}", xml_escape(join(categories, ", ")))
+			}
+			if contains(selected_post_template, "{{tags}}") {
+				post_inner = replace(post_inner, "{{tags}}", xml_escape(join(tags, ", ")))
+			}
+			post_inner = replace(post_inner, "{{body}}", post_body_html)
 		} else {
+			color_terms := meta_terms(meta, "color", color_lookup)
+			post_custom_taxonomies_html := custom_taxonomies_html(meta, "posts", taxonomy_lookups, reserved_taxonomy_slots, has_custom_tax_lookups)
 			post_meta_for_docs := {
 				"section": trim(to_string(meta["section"])),
 				"audience": trim(to_string(meta["audience"])),
@@ -5024,135 +5223,55 @@ func build_site(settings) {
 			featured_idx := featured_idx + 1
 		}
 
-		page_num := 1
-		loop {
-			if page_num > total_pages {
-				break
-			}
-
-			start_idx := (page_num - 1) * settings["posts_per_page"]
-			end_idx := start_idx + settings["posts_per_page"]
-			if end_idx > total_posts {
-				end_idx := total_posts
-			}
-
-			cards := ""
-			i := start_idx
+		listing_context := {
+			"settings": settings,
+			"site_url": site_url,
+			"output_dir": output_dir,
+			"blog_prefix": blog_prefix,
+			"want_sitemap": want_sitemap,
+			"make_aliases": make_aliases,
+			"collect_links": collect_links,
+			"total_pages": total_pages,
+			"total_posts": total_posts,
+			"layout_has_navigation": layout_has_navigation,
+			"layout_template": layout_template,
+			"home_listing_template": home_listing_template,
+			"blog_listing_template": blog_listing_template,
+			"pages_data": pages_data,
+			"custom_collections": custom_collections,
+			"storefront_preview_cards": storefront_preview_cards,
+			"location_preview_cards": location_preview_cards,
+			"featured_posts_cards": featured_posts_cards
+		}
+		# Keep small and serial builds synchronous. Bound concurrency even
+		# when the post phase uses many shards.
+		ranges := []
+		if phase == "finalize" && shards > 1 && total_pages >= 8 {
+			workers := shards
+			if workers > 4 { workers = 4 }
+			width := (total_pages + workers - 1) / workers
+			first_page := 1
 			loop {
-				if i >= end_idx {
-					break
-				}
-				post := parse_post_record(posts_sorted[i])
-				if collect_links {
-					post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
-				}
-				cards := cards + listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article")
-				i := i + 1
+				if first_page > total_pages { break }
+				last_page := first_page + width - 1
+				if last_page > total_pages { last_page = total_pages }
+				ranges = push(ranges, publish_listings(listing_context, posts_sorted, first_page, last_page))
+				first_page := last_page + 1
 			}
-
-			index_posts_html := "<ul class=\"card-grid\">" + cards + "</ul>"
-			index_pagination := build_pagination_links(page_num, total_pages, "")
-			index_content := "<main class=\"container max-w-2xl m-auto py-10 px-4\" id=\"main-content\"><h1 class=\"text-6xl font-bold mb-8 pb-8 text-links font-heading-bold border-b border-primary page-title\">" + html_escape(settings["site_title"]) + "</h1>" + index_posts_html + index_pagination + "</main>"
-			if len(home_listing_template) > 0 {
-				storefront_preview := storefront_preview_cards
-				location_preview := location_preview_cards
-				if len(location_preview) == 0 {
-					location_preview = storefront_preview
-				}
-				index_content = apply_template(home_listing_template, {
-					"title": template_text(settings["site_title"]),
-					"description": template_text(settings["site_tagline"]),
-					"cards": cards,
-					"items": cards,
-					"posts": cards,
-					"featured_posts_html": featured_posts_cards,
-					"featured_storefronts_html": storefront_preview,
-					"featured_locations_html": location_preview,
-					"posts_html": index_posts_html,
-					"pagination": index_pagination,
-					"page_number": page_num,
-					"total_pages": total_pages,
-					"blog_slug": settings["blog_slug"]
-				})
+		}
+		range_idx := 0
+		loop {
+			fragment := {}
+			if len(ranges) == 0 {
+				fragment = write_listing_range(listing_context, posts_sorted, 1, total_pages)
+			} else {
+				task := ranges[range_idx]
+				fragment = await task
 			}
-
-			index_route := ""
-			if page_num > 1 {
-				index_route := "page/" + to_string(page_num) + "/"
-			}
-
-			index_navigation := ""
-			if layout_has_navigation || contains(index_content, "{{navigation}}") {
-				index_navigation = build_navigation(pages_data, custom_collections, index_route, settings["blog_slug"])
-			}
-			index_html := render_layout(
-				layout_template,
-				settings,
-				index_route,
-				settings["site_title"],
-				settings["site_tagline"],
-				index_navigation,
-				index_content,
-				{
-					"seo_title": settings["site_title"],
-					"seo_description": settings["site_tagline"],
-					"lang": "en"
-				}
-			)
-			write_route_page(output_dir, index_route, index_html, make_aliases)
-			if want_sitemap {
-				append_file(sitemap_tmp, sitemap_url_entry(site_url, index_route, "", blog_prefix))
-			}
-
-			if len(settings["blog_slug"]) > 0 {
-				blog_route := settings["blog_slug"] + "/"
-				if page_num > 1 {
-					blog_route := settings["blog_slug"] + "/page/" + to_string(page_num) + "/"
-				}
-
-				blog_posts_html := "<ul class=\"card-grid\">" + cards + "</ul>"
-				blog_pagination := build_pagination_links(page_num, total_pages, settings["blog_slug"] + "/")
-				blog_content := "<main class=\"container max-w-2xl m-auto py-10 px-4\" id=\"main-content\"><h1 class=\"text-6xl font-bold mb-8 pb-8 text-links font-heading-bold border-b border-primary page-title\">Blog</h1>" + blog_posts_html + blog_pagination + "</main>"
-				if len(blog_listing_template) > 0 {
-					blog_content = apply_template(blog_listing_template, {
-						"title": "Blog",
-						"description": template_text(settings["site_tagline"]),
-						"cards": cards,
-						"items": cards,
-						"posts": cards,
-						"posts_html": blog_posts_html,
-						"pagination": blog_pagination,
-						"page_number": page_num,
-						"total_pages": total_pages,
-						"blog_slug": settings["blog_slug"]
-					})
-				}
-
-				blog_navigation := ""
-				if layout_has_navigation || contains(blog_content, "{{navigation}}") {
-					blog_navigation = build_navigation(pages_data, custom_collections, blog_route, settings["blog_slug"])
-				}
-				blog_html := render_layout(
-					layout_template,
-					settings,
-					blog_route,
-					"Blog - " + settings["site_title"],
-					settings["site_tagline"],
-					blog_navigation,
-					blog_content,
-					{
-						"seo_title": "Blog",
-						"seo_description": settings["site_tagline"],
-						"lang": "en"
-					}
-				)
-				write_route_page(output_dir, blog_route, blog_html, make_aliases)
-				if want_sitemap {
-					append_file(sitemap_tmp, sitemap_url_entry(site_url, blog_route, "", blog_prefix))
-				}
-			}
-
-			page_num := page_num + 1
+			if want_sitemap { append_file(sitemap_tmp, fragment["urls"]) }
+			if collect_links { post_links = push(post_links, fragment["links"]) }
+			range_idx := range_idx + 1
+			if range_idx >= len(ranges) { break }
 		}
 	}
 
