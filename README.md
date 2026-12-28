@@ -139,19 +139,35 @@ to the single-process build (sitemap URL order aside):
 
 ```bash
 # bash scripts/build-parallel.sh <shards|auto> <concurrency|auto> [build args...]
-# `auto` sizes shards (~120 posts each) and concurrency (= CPU cores) for you:
+# With listings enabled, auto targets about 120 posts per shard.
 bash scripts/build-parallel.sh auto auto \
   --content content --output output --site-url https://example.com --posts-per-page 25
 ```
 
-Use many small shards (~120–300 posts each) and a concurrency near your core
-count. The wrapper owns `--phase`, `--shard`, and `--shards`; do not supply those
+For Markdown articles that only need individual HTML routes, run the following
+from the site directory. This example disables listing pages, feeds, sitemap,
+robots, llms.txt, WebMCP and flat redirect aliases. Omit the corresponding
+flags for outputs your site needs.
+
+```bash
+bash scripts/build-parallel.sh auto auto --posts-at-root \
+  --no-index --no-aux --no-webmcp --no-aliases
+```
+
+With explicit `--no-index --no-aux --no-webmcp`, auto uses one shard per
+worker. The default concurrency is the detected CPU count, capped at 64.
+With listings or auxiliary outputs enabled, the generator keeps its sorted
+post index. WebMCP can still generate searchable excerpts without that index.
+Static templates wrapping only `{{body}}` and `{{content}}` avoid computing
+unused template fields. Posts with frontmatter still process metadata,
+drafts, URL and template overrides, and featured images.
+
+The wrapper owns `--phase`, `--shard`, and `--shards`. Omit those
 flags in build arguments. A failed worker batch stops subsequent batches and
 prevents finalization. Internally this drives `build.kujo`'s `--phase setup|posts|finalize` and
 `--shard i --shards N` flags; the default `kujo run ./build.kujo` remains a normal
-single-process build. (The per-page render cost is interpreter-bound, so the
-speedup is real but memory-bandwidth-limited — see
-[docs/performance-findings.md](docs/performance-findings.md).)
+single-process build. Each worker reports its post count and newest date.
+Finalization rejects missing or incompatible worker summaries.
 
 If you run phases directly, restart with `--phase setup` when upgrading an
 interrupted build. Shard workers use an internal JSON manifest and check that

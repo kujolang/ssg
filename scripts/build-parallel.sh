@@ -6,14 +6,11 @@
 # then merge. The default single-process `kujo run ./build.kujo` is unchanged;
 # this is an opt-in fast path for large sites.
 #
-# Many *small* shards (≈200–300 posts each) keep every worker in the fast linear
-# regime; a bounded concurrency (≈ CPU cores) avoids oversubscription.
-#
 # Usage:
 #   bash scripts/build-parallel.sh <shards|auto> <concurrency|auto> [build args...]
 #
-# `auto` picks a near-optimal shard count (~120 posts/shard — measured to keep each
-# worker in the fast, low-super-linearity regime) and concurrency = CPU cores.
+# Auto uses one shard per worker for article-only builds. Other builds
+# retain smaller shards for the full metadata and listing pipeline.
 #
 # Examples:
 #   KUJO_BIN=/path/to/kujo bash scripts/build-parallel.sh auto auto \
@@ -33,9 +30,16 @@ BUILD="./build.kujo"
 
 # Resolve --content from the build args (default "content") to count posts for auto-sizing.
 CONTENT="content"
+no_index=0
+no_aux=0
+no_webmcp=0
 prev=""
 for a in "$@"; do
     case "$a" in
+        --no-index) no_index=1 ;;
+        --no-aux) no_aux=1 ;;
+        --no-webmcp) no_webmcp=1 ;;
+        --webmcp) no_webmcp=0 ;;
         --phase|--phase=*|--shard|--shard=*|--shards|--shards=*)
             echo "phase, shard, and shards are managed by the parallel orchestrator" >&2
             exit 2
@@ -69,6 +73,10 @@ if [ "$SHARDS" = "auto" ]; then
     # ~120 posts/shard, but never fewer than the core count (so all cores stay busy)
     SHARDS=$(( (POSTS + 119) / 120 ))
     [ "$SHARDS" -lt "$CORES" ] && SHARDS="$CORES"
+    # Avoid repeatedly launching the VM and parsing the entire manifest.
+    if (( no_index && no_aux && no_webmcp )); then
+        SHARDS="$CONCURRENCY"
+    fi
     echo "auto: $POSTS posts -> $SHARDS shards, $CONCURRENCY concurrent"
 fi
 

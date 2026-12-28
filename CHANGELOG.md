@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Reuse rendered Markdown for excerpts and skip unused listing records, navigation and template fields. Parallel builds validate worker counts and newest dates. With listings, auxiliary files and WebMCP explicitly disabled, automatic shard selection uses one shard per worker.
+
 ## 1.2.2 — 2026-12-22
 
 - Verify builds with Kujo 1.11.0 and reuse rendered storefront cards in collection listings.

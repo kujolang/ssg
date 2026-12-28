@@ -74,6 +74,7 @@ main() {
 	node scripts/test-docs-search-runtime.js
 	bash scripts/test-cli-contract.sh
 	bash scripts/test-generated-contract.sh
+	bash scripts/test-render-paths.sh
 	bash scripts/test-bug-regressions.sh
 	bash scripts/test-webmcp-contract.sh
 	bash scripts/test-docgen-ssg-bridge.sh

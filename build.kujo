@@ -328,6 +328,9 @@ func route_prefix(route) {
 }
 
 func clean_slug(text) {
+	if regex_match(text, "^[a-z0-9]+(-[a-z0-9]+)*$") {
+		return text
+	}
 	slug := to_lower(trim(text))
 	slug := regex_replace(slug, "[^a-z0-9]+", "-")
 	slug := regex_replace(slug, "^-+|-+$", "")
@@ -399,6 +402,10 @@ func markdown_files(directory) {
 			print("Warning: Skipped symlink while scanning content: " + full_path)
 			continue
 		}
+		if ends_with(entry, ".md") && path_is_file(full_path) {
+			files = push(files, full_path)
+			continue
+		}
 		if path_is_dir(full_path) && starts_with(entry, ".") == false {
 			child_files := markdown_files(full_path)
 			child_idx := 0
@@ -409,9 +416,6 @@ func markdown_files(directory) {
 				files = push(files, child_files[child_idx])
 				child_idx := child_idx + 1
 			}
-		}
-		if path_is_file(full_path) && ends_with(entry, ".md") {
-			files = push(files, full_path)
 		}
 	}
 	return files
@@ -617,8 +621,7 @@ func markdown_to_html(markdown) {
 	return normalize_fenced_code_html(render_markdown(markdown))
 }
 
-func excerpt_from_markdown(markdown) {
-	html := markdown_to_html(markdown)
+func excerpt_from_html(html) {
 	plain := regex_replace(html, "<[^>]+>", " ")
 	plain := regex_replace(plain, "\\s+", " ")
 	plain := trim(plain)
@@ -738,6 +741,12 @@ func parse_frontmatter(content, source_file) {
 		"meta": meta,
 		"body": body
 	}
+}
+
+# A static wrapper only needs one substitution. Preserve the generic renderer
+# when values can introduce further placeholders.
+func single_slot(template, slot) {
+	return contains(template, slot) && contains(replace(template, slot, ""), "{{") == 0
 }
 
 func apply_template(template, data) {
@@ -3326,6 +3335,26 @@ func encode_post_record_tags(tags) {
 	return join(encoded, ",")
 }
 
+# Each worker writes its completion marker last, even for an empty shard.
+# The setup phase clears old output before a new parallel build.
+func read_shard_summary(path, expected) {
+	if !path_exists(path) || !path_is_file(path) || path_is_symlink(path) {
+		print("Error: missing or invalid post shard summary: " + path)
+		exit(1)
+	}
+	fields := split(trim(read_file(path)), "\t")
+	if len(fields) != 3 || fields[0] != expected || !is_integer_text(fields[1]) || parse_int_value(fields[1], -1) < 0 {
+		print("Error: incompatible post shard summary: " + path)
+		exit(1)
+	}
+	date := parse_post_date(fields[2])
+	if fields[2] != "-" && (!date["valid"] || date["iso"] != fields[2]) {
+		print("Error: invalid post shard date: " + path)
+		exit(1)
+	}
+	return {"count": to_int(fields[1]), "date": date}
+}
+
 # Parse an escaped tab-delimited post index record back into a dict.
 func parse_post_record(line) {
 	f := split(line, "\t")
@@ -4206,6 +4235,54 @@ func build_site(settings) {
 		delete_file(webmcp_records_tmp)
 	}
 
+	# Listings and auxiliary outputs consume sorted records. WebMCP has its
+	# own stream and needs excerpts, but never reads the listing records.
+	need_records := !settings["no_index"] || !settings["no_aux"]
+	need_excerpt := need_records || settings["webmcp"]
+	post_prefix := blog_prefix
+	if settings["posts_at_root"] {
+		post_prefix = ""
+	}
+	summary_key := "posts-v1:" + to_json([shards, settings["no_index"], settings["no_aux"], settings["webmcp"], settings["drafts"]]) + ":"
+	summary_path := path_join(output_dir, ".kujo-summary-" + to_string(shard) + ".tmp")
+	if phase == "posts" && path_exists(summary_path) {
+		delete_file(summary_path)
+	}
+	post_count := 0
+	newest_date_sort := 0
+	newest_rfc822 := ""
+	newest_iso := ""
+	# Reject incomplete or incompatible worker output before writing pages.
+	if phase == "finalize" {
+		check_idx := 0
+		loop {
+			if check_idx >= shards {
+				break
+			}
+			shard_records := path_join(output_dir, ".kujo-records-" + to_string(check_idx) + ".tmp")
+			worker_summary := path_join(output_dir, ".kujo-summary-" + to_string(check_idx) + ".tmp")
+			summary := read_shard_summary(worker_summary, summary_key + to_string(check_idx))
+			post_count = post_count + summary["count"]
+			if summary["date"]["sort_key"] > newest_date_sort {
+				newest_date_sort = summary["date"]["sort_key"]
+				newest_rfc822 = summary["date"]["rfc822"]
+			}
+			has_records := path_exists(shard_records)
+			expect_records := need_records && summary["count"] > 0
+			if has_records != expect_records || (has_records && (path_is_symlink(shard_records) || !path_is_file(shard_records))) {
+				print("Error: invalid post shard records: " + shard_records)
+				exit(1)
+			}
+			check_idx := check_idx + 1
+		}
+	}
+
+	layout_has_navigation := contains(layout_template, "{{navigation}}") || contains(settings["site_title"], "{{navigation}}") || contains(settings["site_tagline"], "{{navigation}}")
+	layout_content_only := single_slot(layout_template, "{{content}}")
+	post_body_only := single_slot(post_template, "{{body}}")
+	page_body_only := single_slot(page_template, "{{body}}")
+	plain_posts := !need_excerpt && post_body_only && layout_content_only
+
 	built_pages := []
 	storefront_preview_cards := ""
 	location_preview_cards := ""
@@ -4225,11 +4302,22 @@ func build_site(settings) {
 				selected_page_template := read_file(custom_page_template)
 			}
 		}
-			processed_page_featured_image := process_featured_image_path(page_data["featured_image"], page_data["source_file"], settings)
-			page_featured_image_url := resolve_media_url(processed_page_featured_image, route_prefix(page_data["route"]))
-			page_navigation := build_navigation(pages_data, custom_collections, page_data["route"], settings["blog_slug"])
+		processed_page_featured_image := process_featured_image_path(page_data["featured_image"], page_data["source_file"], settings)
+		page_featured_image_url := resolve_media_url(processed_page_featured_image, route_prefix(page_data["route"]))
+		page_navigation := ""
+		if layout_has_navigation || contains(selected_page_template, "{{navigation}}") || contains(to_json(page_data), "{{navigation}}") {
+			page_navigation = build_navigation(pages_data, custom_collections, page_data["route"], settings["blog_slug"])
+		}
 
-			page_body_html := docs_body_html(page_data["body"])
+		page_body_html := docs_body_html(page_data["body"])
+		page_inner := ""
+		page_simple := page_body_only
+		if len(page_data["template"]) > 0 {
+			page_simple = single_slot(selected_page_template, "{{body}}")
+		}
+		if page_simple && contains(page_body_html, "{{") == 0 {
+			page_inner = replace(selected_page_template, "{{body}}", page_body_html)
+		} else {
 			page_meta_for_docs := {
 				"section": page_data["section"],
 				"audience": page_data["audience"],
@@ -4239,7 +4327,7 @@ func build_site(settings) {
 				"last_updated": page_data["last_updated"],
 				"date": page_data["date"]
 			}
-			page_inner := apply_template(selected_page_template, {
+			page_inner = apply_template(selected_page_template, {
 				"title": template_text(page_data["title"]),
 				"description": template_text(page_data["description"]),
 				"section": template_text(page_data["section"]),
@@ -4261,7 +4349,8 @@ func build_site(settings) {
 				"taxonomies_html": page_data["taxonomies_html"],
 				"body": page_body_html
 			})
-			page_html := render_layout(
+		}
+		page_html := render_layout(
 			layout_template,
 			settings,
 			page_data["route"],
@@ -4295,7 +4384,7 @@ func build_site(settings) {
 				page_data["route"],
 				page_data["title"],
 				page_data["description"],
-				excerpt_from_markdown(page_data["body"]),
+				excerpt_from_html(page_body_html),
 				page_data["lang"],
 				!page_data["search_exclude"],
 				page_data["taxonomies"],
@@ -4307,34 +4396,38 @@ func build_site(settings) {
 		}
 	}
 
-	# Posts accumulate as escaped tab-delimited record lines streamed to a temp file
-	# (O(1) appends); the index is materialized once via read+split and ordered
-	# once via the native sort().
-	post_count := 0
-	newest_date_sort := 0
-	newest_rfc822 := ""
-	post_file_idx := 0
+	post_file_idx := shard
 	loop {
 		if post_file_idx >= len(post_files) || !do_posts {
 			break
 		}
 
-		current_post_index := post_file_idx
 		post_file := post_files[post_file_idx]
-		post_file_idx := post_file_idx + 1
-		# Shard filter: in "full" mode shards==1 so every post is rendered here;
-		# in "posts" mode each worker renders only its stripe of the posts.
-		post_stripe := current_post_index % shards
-		if post_stripe != shard {
-			continue
-		}
+		post_file_idx := post_file_idx + shards
 		if uses_post_manifest {
 			if type(post_file) != "string" || !ends_with(post_file, ".md") || !path_is_file(post_file) || path_is_symlink(post_file) || !path_is_within_root(post_file, posts_root) || path_is_symlink(posts_root) {
 				print("Error: post manifest contains an invalid or out-of-root Markdown path")
 				exit(1)
 			}
 		}
-		parsed := parse_frontmatter(read_file(post_file), post_file)
+		source := read_file(post_file)
+		# No frontmatter means no draft flag, URL or template override, or
+		# image side effects. Keep the normal path for delimiter warnings.
+		if plain_posts {
+			plain_text := trim(source)
+			if !starts_with(plain_text, "---") && contains(plain_text, "{{") == 0 {
+				plain_body := docs_body_html(plain_text)
+				plain_route := post_prefix + clean_slug(replace(basename(post_file), ".md", "")) + "/"
+				plain_inner := replace(post_template, "{{body}}", plain_body)
+				write_route_page(output_dir, plain_route, replace(layout_template, "{{content}}", plain_inner))
+				if make_aliases {
+					write_route_alias(output_dir, plain_route, true)
+				}
+				post_count := post_count + 1
+				continue
+			}
+		}
+		parsed := parse_frontmatter(source, post_file)
 		meta := parsed["meta"]
 		post_is_draft := parse_bool_value(meta["draft"], false)
 		if !settings["drafts"] && post_is_draft {
@@ -4374,11 +4467,15 @@ func build_site(settings) {
 		featured_image := trim(to_string(meta["featured_image"]))
 		featured_image = process_featured_image_path(featured_image, post_file, settings)
 
-		excerpt := trim(to_string(meta["excerpt"]))
-		if len(excerpt) == 0 {
-			excerpt := excerpt_from_markdown(parsed["body"])
-		} else {
-			excerpt := trim(regex_replace(regex_replace(markdown_to_html(excerpt), "<[^>]+>", " "), "\\s+", " "))
+		post_body_html := docs_body_html(parsed["body"])
+		excerpt := ""
+		if need_excerpt {
+			excerpt = trim(to_string(meta["excerpt"]))
+			if len(excerpt) == 0 {
+				excerpt = excerpt_from_html(post_body_html)
+			} else {
+				excerpt = trim(regex_replace(regex_replace(markdown_to_html(excerpt), "<[^>]+>", " "), "\\s+", " "))
+			}
 		}
 
 		post_date_raw := trim(to_string(meta["date"]))
@@ -4393,12 +4490,7 @@ func build_site(settings) {
 			category_text := categories[0]
 		}
 
-		route := ""
-		if len(settings["blog_slug"]) > 0 && !settings["posts_at_root"] {
-			route := settings["blog_slug"] + "/" + slug + "/"
-		} else {
-			route := slug + "/"
-		}
+		route := post_prefix + slug + "/"
 
 		selected_post_template := post_template
 		custom_template_name := template_override_name(meta["template"], post_file)
@@ -4407,10 +4499,20 @@ func build_site(settings) {
 			if site_template_exists(custom_post_template) {
 				selected_post_template := read_file(custom_post_template)
 			}
-			}
-			post_featured_image_url := resolve_media_url(featured_image, route_prefix(route))
-			post_navigation := build_navigation(pages_data, custom_collections, route, settings["blog_slug"])
-			post_body_html := docs_body_html(parsed["body"])
+		}
+		post_featured_image_url := resolve_media_url(featured_image, route_prefix(route))
+		post_navigation := ""
+		if layout_has_navigation || contains(selected_post_template, "{{navigation}}") || contains(source, "{{navigation}}") {
+			post_navigation = build_navigation(pages_data, custom_collections, route, settings["blog_slug"])
+		}
+		post_inner := ""
+		post_simple := post_body_only
+		if len(custom_template_name) > 0 {
+			post_simple = single_slot(selected_post_template, "{{body}}")
+		}
+		if post_simple && contains(post_body_html, "{{") == 0 {
+			post_inner = replace(selected_post_template, "{{body}}", post_body_html)
+		} else {
 			post_meta_for_docs := {
 				"section": trim(to_string(meta["section"])),
 				"audience": trim(to_string(meta["audience"])),
@@ -4421,7 +4523,7 @@ func build_site(settings) {
 				"date": post_date_raw
 			}
 
-			post_inner := apply_template(selected_post_template, {
+			post_inner = apply_template(selected_post_template, {
 				"title": template_text(title),
 				"description": template_text(description),
 				"author": template_text(author_name),
@@ -4441,16 +4543,17 @@ func build_site(settings) {
 				"navigation": post_navigation,
 				"category": template_text(category_text),
 				"categories": template_text(join(categories, ", ")),
-			"categories_html": taxonomy_terms_html(categories),
-			"tags": template_text(join(tags, ", ")),
-			"tags_html": taxonomy_terms_html(tags),
-			"colors_html": taxonomy_terms_html(color_terms),
+				"categories_html": taxonomy_terms_html(categories),
+				"tags": template_text(join(tags, ", ")),
+				"tags_html": taxonomy_terms_html(tags),
+				"colors_html": taxonomy_terms_html(color_terms),
 				"taxonomies_html": post_custom_taxonomies_html,
 				"featured_image_html": featured_image_html_tag(post_featured_image_url, title),
 				"body": post_body_html
 			})
+		}
 
-			post_html := render_layout(
+		post_html := render_layout(
 			layout_template,
 			settings,
 			route,
@@ -4477,15 +4580,18 @@ func build_site(settings) {
 			append_file(sitemap_tmp, sitemap_url_entry(site_url, route, post_date["iso"], blog_prefix))
 		}
 
-		if post_date["sort_key"] > newest_date_sort {
-			newest_date_sort = post_date["sort_key"]
-			newest_rfc822 = post_date["rfc822"]
-		}
+		if need_records {
+			if post_date["sort_key"] > newest_date_sort {
+				newest_date_sort = post_date["sort_key"]
+				newest_rfc822 = post_date["rfc822"]
+				newest_iso = post_date["iso"]
+			}
 
-		order_val := parse_int_value(meta["order"], 1000)
-		post_sort_key := post_sort_prefix(settings["sort_by"], post_date["sort_key"], title, author_name, order_val)
-		post_record := post_sort_key + "\t" + encode_post_record_field(route) + "\t" + encode_post_record_field(title) + "\t" + encode_post_record_field(excerpt) + "\t" + encode_post_record_field(featured_image) + "\t" + encode_post_record_tags(tags) + "\t" + encode_post_record_field(post_date["rfc822"]) + "\t" + encode_post_record_field(post_date["iso"])
-		append_file(records_tmp, post_record + "\n")
+			order_val := parse_int_value(meta["order"], 1000)
+			post_sort_key := post_sort_prefix(settings["sort_by"], post_date["sort_key"], title, author_name, order_val)
+			post_record := post_sort_key + "\t" + encode_post_record_field(route) + "\t" + encode_post_record_field(title) + "\t" + encode_post_record_field(excerpt) + "\t" + encode_post_record_field(featured_image) + "\t" + encode_post_record_tags(tags) + "\t" + encode_post_record_field(post_date["rfc822"]) + "\t" + encode_post_record_field(post_date["iso"])
+			append_file(records_tmp, post_record + "\n")
+		}
 		if settings["webmcp"] && !post_is_draft {
 			post_updated := parse_post_date(meta["last_updated"])
 			public_post := public_content_record(
@@ -4510,6 +4616,11 @@ func build_site(settings) {
 	# Posts phase: this worker rendered its stripe of posts and wrote its shard
 	# record/sitemap temp files. The finalize phase assembles everything else.
 	if phase == "posts" {
+		summary_date := "-"
+		if newest_date_sort > 0 {
+			summary_date = newest_iso
+		}
+		write_file(summary_path, summary_key + to_string(shard) + "\t" + to_string(post_count) + "\t" + summary_date + "\n")
 		print_lines([
 			"Posts phase complete (shard " + to_string(shard) + " of " + to_string(shards) + ")",
 			"  Posts rendered: " + to_string(post_count)
@@ -4521,7 +4632,7 @@ func build_site(settings) {
 	# In finalize, merge every shard's record file first.
 	posts_sorted := []
 	combined_records := ""
-	if phase == "finalize" {
+	if phase == "finalize" && need_records {
 		merge_shard_idx := 0
 		loop {
 			if merge_shard_idx >= shards {
@@ -4539,7 +4650,7 @@ func build_site(settings) {
 				}
 			}
 		}
-	} else if post_count > 0 && path_exists(records_tmp) {
+	} else if need_records && post_count > 0 && path_exists(records_tmp) {
 		combined_records = trim(read_file(records_tmp))
 		delete_file(records_tmp)
 	}
@@ -4547,25 +4658,10 @@ func build_site(settings) {
 		posts_sorted = sort(split(combined_records, "\n"))
 	}
 
-	# In finalize, posts weren't re-rendered here, so derive the newest post date
-	# (for RSS lastBuildDate) from the merged records.
-	if phase == "finalize" {
-		newest_iso := ""
-		newest_scan_idx := 0
-		loop {
-			if newest_scan_idx >= len(posts_sorted) {
-				break
-			}
-			scan_record := parse_post_record(posts_sorted[newest_scan_idx])
-			newest_scan_idx := newest_scan_idx + 1
-			scan_iso := trim(to_string(scan_record["date_iso"]))
-			if len(scan_iso) == 10 && scan_iso > newest_iso {
-				newest_iso = scan_iso
-				newest_rfc822 = trim(to_string(scan_record["date_rfc822"]))
-			}
-		}
+	if need_records && len(posts_sorted) != post_count {
+		print("Error: incomplete post index")
+		exit(1)
 	}
-
 	llms_collections_tmp := path_join(output_dir, ".kujo-llms-collections.tmp")
 	if path_exists(llms_collections_tmp) {
 		delete_file(llms_collections_tmp)
@@ -4631,9 +4727,10 @@ func build_site(settings) {
 			featured_image := trim(to_string(meta["featured_image"]))
 			featured_image = process_featured_image_path(featured_image, item_file, settings)
 
+			item_body_html := docs_body_html(parsed["body"])
 			excerpt := trim(to_string(meta["excerpt"]))
 			if len(excerpt) == 0 {
-				excerpt := excerpt_from_markdown(parsed["body"])
+				excerpt = excerpt_from_html(item_body_html)
 			} else {
 				excerpt := trim(regex_replace(regex_replace(markdown_to_html(excerpt), "<[^>]+>", " "), "\\s+", " "))
 			}
@@ -4668,7 +4765,6 @@ func build_site(settings) {
 				}
 				item_featured_image_url := resolve_media_url(featured_image, route_prefix(route))
 				item_navigation := build_navigation(pages_data, custom_collections, route, settings["blog_slug"])
-				item_body_html := docs_body_html(parsed["body"])
 				item_meta_for_docs := {
 					"section": trim(to_string(meta["section"])),
 					"audience": trim(to_string(meta["audience"])),
@@ -4872,7 +4968,7 @@ func build_site(settings) {
 		write_public_site_index(settings, pages_data, custom_collections, webmcp_record_paths)
 	}
 
-	total_posts := len(posts_sorted)
+	total_posts := post_count
 	total_pages := 1
 	if total_posts > 0 {
 		total_pages := total_posts / settings["posts_per_page"]
@@ -5153,6 +5249,7 @@ func build_site(settings) {
 				break
 			}
 			leftover_records := path_join(output_dir, ".kujo-records-" + to_string(cleanup_shard_idx) + ".tmp")
+			delete_file(path_join(output_dir, ".kujo-summary-" + to_string(cleanup_shard_idx) + ".tmp"))
 			leftover_sitemap := path_join(output_dir, ".kujo-sitemap-posts-" + to_string(cleanup_shard_idx) + ".tmp")
 			leftover_webmcp := path_join(output_dir, ".kujo-webmcp-records-" + to_string(cleanup_shard_idx) + ".tmp")
 			cleanup_shard_idx := cleanup_shard_idx + 1
