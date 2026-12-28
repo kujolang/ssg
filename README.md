@@ -139,7 +139,7 @@ to the single-process build (sitemap URL order aside):
 
 ```bash
 # bash scripts/build-parallel.sh <shards|auto> <concurrency|auto> [build args...]
-# With listings enabled, auto targets about 120 posts per shard.
+# Auto starts one shard per worker, including builds with listings.
 bash scripts/build-parallel.sh auto auto \
   --content content --output output --site-url https://example.com --posts-per-page 25
 ```
@@ -154,7 +154,7 @@ bash scripts/build-parallel.sh auto auto --posts-at-root \
   --no-index --no-aux --no-webmcp --no-aliases
 ```
 
-With explicit `--no-index --no-aux --no-webmcp`, auto uses one shard per
+Automatic shard selection uses one shard per
 worker. The default concurrency is the detected CPU count, capped at 64.
 With listings or auxiliary outputs enabled, the generator keeps its sorted
 post index. WebMCP can still generate searchable excerpts without that index.

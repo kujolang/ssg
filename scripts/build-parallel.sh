@@ -9,8 +9,7 @@
 # Usage:
 #   bash scripts/build-parallel.sh <shards|auto> <concurrency|auto> [build args...]
 #
-# Auto uses one shard per worker for article-only builds. Other builds
-# retain smaller shards for the full metadata and listing pipeline.
+# Auto uses one shard per worker to avoid repeated VM startup and manifest parsing.
 #
 # Examples:
 #   KUJO_BIN=/path/to/kujo bash scripts/build-parallel.sh auto auto \
@@ -28,29 +27,13 @@ CONCURRENCY="$1"; shift
 KUJO="${KUJO_BIN:-kujo}"
 BUILD="./build.kujo"
 
-# Resolve --content from the build args (default "content") to count posts for auto-sizing.
-CONTENT="content"
-no_index=0
-no_aux=0
-no_webmcp=0
-prev=""
 for a in "$@"; do
     case "$a" in
-        --no-index) no_index=1 ;;
-        --no-aux) no_aux=1 ;;
-        --no-webmcp) no_webmcp=1 ;;
-        --webmcp) no_webmcp=0 ;;
         --phase|--phase=*|--shard|--shard=*|--shards|--shards=*)
             echo "phase, shard, and shards are managed by the parallel orchestrator" >&2
             exit 2
             ;;
     esac
-    if [ "$prev" = "--content" ]; then
-        CONTENT="$a"
-    elif [[ "$a" == --content=* ]]; then
-        CONTENT="${a#--content=}"
-    fi
-    prev="$a"
 done
 
 CORES="$( (sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8) )"
@@ -65,19 +48,8 @@ if [ "$CONCURRENCY" = "auto" ]; then
 fi
 
 if [ "$SHARDS" = "auto" ]; then
-    POSTS=0
-    if [ -d "$CONTENT/posts" ]; then
-        POSTS="$(find "$CONTENT/posts" -maxdepth 1 -type f -name '*.md' -print | wc -l | tr -d ' ')"
-    fi
-    [ "$POSTS" -lt 1 ] && POSTS=1
-    # ~120 posts/shard, but never fewer than the core count (so all cores stay busy)
-    SHARDS=$(( (POSTS + 119) / 120 ))
-    [ "$SHARDS" -lt "$CORES" ] && SHARDS="$CORES"
-    # Avoid repeatedly launching the VM and parsing the entire manifest.
-    if (( no_index && no_aux && no_webmcp )); then
-        SHARDS="$CONCURRENCY"
-    fi
-    echo "auto: $POSTS posts -> $SHARDS shards, $CONCURRENCY concurrent"
+    SHARDS="$CONCURRENCY"
+    echo "auto: $SHARDS shards, $CONCURRENCY concurrent"
 fi
 
 for n in "$SHARDS" "$CONCURRENCY"; do
