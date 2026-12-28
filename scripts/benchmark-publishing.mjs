@@ -2,6 +2,7 @@
 // and independent file checks for both generators. Run from the repository root.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -17,6 +18,10 @@ const mode = process.env.PUBLISHING_MODE || 'standard'
 assert(['standard', 'archives', 'full'].includes(mode))
 const idleOnly = process.env.IDLE_ONLY === '1'
 const previous = process.env.KUJO_PREVIOUS
+const previousBin = process.env.KUJO_PREVIOUS_BIN
+const compareBytes = process.env.COMPARE_BYTES === '1'
+assert(!previousBin || previous, 'KUJO_PREVIOUS_BIN requires KUJO_PREVIOUS')
+assert(!compareBytes || previous, 'COMPARE_BYTES requires KUJO_PREVIOUS')
 assert(!compareArchives || mode === 'standard', 'COMPARE_ARCHIVES requires standard mode')
 assert(!idleOnly || process.platform === 'linux', 'IDLE_ONLY requires Linux CPU accounting')
 const sizes = process.argv.slice(2).map(Number)
@@ -173,6 +178,7 @@ console.error('Working directory', root)
 for (const n of sizes.length ? sizes : [1000, 10000]) {
   assert(Number.isInteger(n) && n >= 50 && n <= 10000 && Number.isInteger(trials) && trials > 0)
   const dirs = [prepare(n, false), prepare(n, true)]
+  let reference
   for (let trial = firstTrial; trial < firstTrial + trials; trial++) {
     const engines = trial % 2 ? ['Kujo', 'Hugo'] : ['Hugo', 'Kujo']
     // Alternate the pair and balance the baseline before and after it.
@@ -218,13 +224,30 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
               ? ['--content-schema', 'schema.json', '--llms-full', '--generate-agents']
               : []),
           ]
+      const env =
+        engine === 'Previous' && previousBin
+          ? { ...process.env, KUJO_BIN: previousBin }
+          : process.env
       const idleBefore = idleOnly ? await waitForIdle() : undefined
       const cpu = idleOnly ? cpuSample() : undefined
       const start = performance.now()
-      const log = execFileSync(cmd, args, { cwd, encoding: 'utf8' })
+      const log = execFileSync(cmd, args, { cwd, env, encoding: 'utf8' })
       const ms = Math.round(performance.now() - start)
       const otherCPU = idleOnly ? utilization(cpu, cpuSample()).other : undefined
       const files = verify(out, n, h, archives)
+      let digest
+      if (compareBytes && (engine === 'Kujo' || engine === 'Previous')) {
+        const hash = createHash('sha256')
+        for (const path of fs.readdirSync(out, { recursive: true }).sort()) {
+          const file = join(out, path)
+          if (!fs.statSync(file).isFile()) continue
+          hash.update(JSON.stringify([path, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]))
+        }
+        if (full) hash.update(fs.readFileSync(join(cwd, 'AGENTS.md')))
+        digest = hash.digest('hex')
+        reference ??= digest
+        assert.equal(digest, reference, 'Kujo output changed at ' + n + ' posts')
+      }
       if (full && !h) {
         assert(fs.readFileSync(join(cwd, 'AGENTS.md'), 'utf8').includes('<!-- kujo-ssg:begin -->'))
         assert(!fs.existsSync(join(out, 'AGENTS.md')))
@@ -241,6 +264,7 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
           n,
           trial,
           files,
+          digest,
           intervals,
           mode,
           idleBefore,
