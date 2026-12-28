@@ -1,5 +1,35 @@
 # Full publishing follow-up, December 28, 2026
 
+## Verification with four pairs per size
+
+**Hugo won seven of eight pairs when launched directly.** Its median build
+took 32.2% less time at 1,000 posts and 19.2% less at 10,000 posts.
+The original six wins for Kujo did not hold across sessions.
+
+| Hugo invocation | Posts | Kujo median (s) | Hugo median (s) | Kujo wins |
+|---|---:|---:|---:|---:|
+| Direct executable | 1,000 | 1.6145 | 1.0940 | 0/4 |
+| Direct executable | 10,000 | 10.8895 | 8.7940 | 1/4 |
+| Original npm launcher, repeat | 1,000 | 1.3815 | 1.7435 | 4/4 |
+| Original npm launcher, repeat | 10,000 | 13.4275 | 10.0245 | 0/4 |
+
+All 32 new builds passed the publishing checks. Each generator ran first
+twice per size per session. Timing includes process startup and excludes
+fixture creation, output cleanup and verification. For future comparisons,
+set `TRIALS=4` and point `HUGO_BIN` directly at the Hugo executable.
+Both invocations used Hugo v0.173.2. Kujo used the patched VM linked below.
+
+These were separate sessions on a shared Mac. Load varied, so the difference
+between sessions cannot isolate launcher overhead. The fixture exercises
+frontmatter, pagination, taxonomies, RSS and sitemaps. Hugo also paginates
+term archives. Kujo adds WebMCP and llms.txt. At 10,000 posts Kujo wrote
+21,609 files and Hugo wrote 22,035.
+
+[All 22 pairs and phase timings](publishing-trials-2026-12-28.csv) ·
+[Charts and downloads](https://kujo-ssg-hugo-20261228.devio-digital.workers.dev/)
+
+## Original three-pair session per size
+
 With Kujo SSG `a66ec4c` and the patched VM, Kujo took **11.9% less time**
 at 1,000 posts and **12.4% less time** at 10,000 posts than Hugo in the
 paired median comparison. Kujo finished first in all six pairs on this Mac.
