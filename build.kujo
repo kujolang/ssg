@@ -700,17 +700,7 @@ func parse_frontmatter(content, source_file) {
 				try {
 					parsed := parse_yaml(frontmatter_text)
 					if is_dict(parsed) {
-						parsed_keys := keys(parsed)
-						parsed_key_idx := 0
-						loop {
-							if parsed_key_idx >= len(parsed_keys) {
-								break
-							}
-
-							key := parsed_keys[parsed_key_idx]
-							parsed_key_idx := parsed_key_idx + 1
-							meta[key] = parsed[key]
-						}
+						meta = {...meta, ...parsed}
 					}
 				} except err {
 					print("Warning: Could not parse frontmatter in " + source_file + " (line 1).")
@@ -1091,7 +1081,8 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 
 	record_ids := []
 	record_urls := []
-	items := []
+	# A dedicated local avoids shadowing the items builtin during appends.
+	public_items := []
 	content_type_counts := {}
 	content_type_taxonomies := {}
 	record_idx := 0
@@ -1124,7 +1115,7 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		}
 		record_ids = push(record_ids, record_id)
 		record_urls = push(record_urls, record_url)
-		items = push(items, record)
+		public_items = push(public_items, record)
 		if has_key(content_type_counts, record_type) {
 			content_type_counts[record_type] = content_type_counts[record_type] + 1
 		} else {
@@ -1208,7 +1199,7 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		},
 		"navigation": public_navigation(settings, pages_data, custom_collections, content_type_counts),
 		"content_types": content_types,
-		"items": items
+		"items": public_items
 	}
 
 	well_known_dir := path_join(settings["output"], ".well-known")
@@ -3371,39 +3362,34 @@ func post_link(title, site_url, route) {
 # Parse an escaped tab-delimited post index record back into a dict.
 func parse_post_record(line) {
 	f := split(line, "\t")
-	record := {"route": "", "title": "", "excerpt": "", "featured_image": "", "tags": [], "date_rfc822": "", "date_iso": ""}
-	if len(f) > 1 {
-		record["route"] = decode_post_record_field(f[1])
+	# A trailing empty date may have been trimmed at a shard boundary.
+	loop {
+		if len(f) >= 8 { break }
+		f = push(f, "")
 	}
-	if len(f) > 2 {
-		record["title"] = decode_post_record_field(f[2])
-	}
-	if len(f) > 3 {
-		record["excerpt"] = decode_post_record_field(f[3])
-	}
-	if len(f) > 4 {
-		record["featured_image"] = decode_post_record_field(f[4])
-	}
-	if len(f) > 5 && len(f[5]) > 0 {
-		encoded_tags := split(f[5], ",")
-		tags := []
-		i := 0
-		loop {
-			if i >= len(encoded_tags) {
-				break
+	terms := []
+	if len(f[5]) > 0 {
+		terms = split(f[5], ",")
+		if contains(f[5], "%") {
+			decoded_terms := []
+			idx := 0
+			loop {
+				if idx >= len(terms) { break }
+				decoded_terms = push(decoded_terms, decode_post_record_field(terms[idx]))
+				idx := idx + 1
 			}
-			tags = push(tags, decode_post_record_field(encoded_tags[i]))
-			i := i + 1
+			terms = decoded_terms
 		}
-		record["tags"] = tags
 	}
-	if len(f) > 6 {
-		record["date_rfc822"] = decode_post_record_field(f[6])
+	return {
+		"route": decode_post_record_field(f[1]),
+		"title": decode_post_record_field(f[2]),
+		"excerpt": decode_post_record_field(f[3]),
+		"featured_image": decode_post_record_field(f[4]),
+		"tags": terms,
+		"date_rfc822": decode_post_record_field(f[6]),
+		"date_iso": decode_post_record_field(f[7])
 	}
-	if len(f) > 7 {
-		record["date_iso"] = decode_post_record_field(f[7])
-	}
-	return record
 }
 
 func create_sample_config(format_name) {
@@ -4607,6 +4593,14 @@ func build_site(settings) {
 		}
 		if settings["webmcp"] && !post_is_draft {
 			post_updated := parse_post_date(meta["last_updated"])
+			public_groups := {}
+			# With no lookups or inline groups the normalized terms are
+			# already available. public_taxonomies handles deduplication.
+			if len(tax_lookup_keys) == 0 && len(keys(meta["taxonomies"])) == 0 && len(trim(to_string(meta["category"]))) == 0 {
+				public_groups = {"categories": categories, "tags": tags}
+			} else {
+				public_groups = resolve_taxonomy_groups(meta, "posts", taxonomy_lookups)
+			}
 			public_post := public_content_record(
 				"posts",
 				slug,
@@ -4616,7 +4610,7 @@ func build_site(settings) {
 				excerpt,
 				lang,
 				!parse_bool_value(meta["search_exclude"], false),
-				resolve_taxonomy_groups(meta, "posts", taxonomy_lookups),
+				public_groups,
 				post_date["iso"],
 				post_updated["iso"],
 				settings["site_url"]

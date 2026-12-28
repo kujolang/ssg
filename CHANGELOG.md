@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Batch public index validation, reuse decoded posts for llms.txt, and merge frontmatter and parallel record fragments with fewer intermediate copies.
+
 - Reuse rendered Markdown for excerpts and skip unused listing records, navigation and template fields. Parallel builds validate worker counts and newest dates. With listings, auxiliary files and WebMCP explicitly disabled, automatic shard selection uses one shard per worker.
 
 ## 1.2.2 — 2026-12-22
