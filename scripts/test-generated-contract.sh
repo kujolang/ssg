@@ -231,6 +231,24 @@ EOF
 	fi
 	assert_file_not_contains output/llms.txt 'Draft Project'
 
+	# Feed order can exclude the newest date. Select lastBuildDate from all
+	# posts, and format only valid dates inside the twenty-item window.
+	mkdir -p content-feed/posts
+	for i in {1..21}; do
+		case "$i" in
+			1) date='February 29, 2024' ;;
+			2) date='2023-02-29' ;;
+			21) date='2026-12-24' ;;
+			*) date='2025-01-01' ;;
+		esac
+		printf '%s\ntitle: Entry %02d\ndate: "%s"\n%s\nText\n' --- "$i" "$date" --- > "content-feed/posts/$i.md"
+	done
+	run_expect_success "$KUJO_BIN" run "$BUILD_SCRIPT" -- --content content-feed --site-url https://example.com --sort-by title --phase parallel --shards 2 --output feed-check
+	assert_file_contains feed-check/feed/index.xml '<lastBuildDate>Thu, 24 Dec 2026 00:00:00 +0000</lastBuildDate>'
+	assert_file_contains feed-check/feed/index.xml '<pubDate>Thu, 29 Feb 2024 00:00:00 +0000</pubDate>'
+	assert_file_not_contains feed-check/feed/index.xml 'Entry 21'
+	[[ "$(grep -o '<pubDate>' feed-check/feed/index.xml | wc -l)" -eq 19 ]]
+
 	# Image conversion is fully asserted above. Keep the remaining routing and
 	# sorting builds focused so they do not repeatedly encode the same fixtures.
 	find content -type f -name '*.md' -exec perl -ni -e 'print unless /^featured_image:/' {} \;

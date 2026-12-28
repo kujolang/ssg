@@ -3550,7 +3550,7 @@ func month_index_from_name(name) {
 # optionally with a T/space time), YYYY/MM/DD, MM/DD/YYYY, "Month DD, YYYY",
 # and "DD Month YYYY". Returns a dict; "valid" is false for unparseable input.
 func parse_post_date(raw) {
-	invalid := {"valid": false, "year": 0, "month": 0, "day": 0, "sort_key": 0, "display": "", "rfc822": "", "iso": ""}
+	invalid := {"valid": false, "year": 0, "month": 0, "day": 0, "sort_key": 0, "display": "", "iso": ""}
 	text := trim(to_string(raw))
 	if len(text) == 0 {
 		return invalid
@@ -3560,7 +3560,8 @@ func parse_post_date(raw) {
 	month := 0
 	day := 0
 
-	if regex_match(text, "^[0-9]{4}-[0-9]{2}-[0-9]{2}$") {
+	canonical := regex_match(text, "^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+	if canonical {
 		year = to_int(substring(text, 0, 4))
 		month = to_int(substring(text, 5, 7))
 		day = to_int(substring(text, 8, 10))
@@ -3632,9 +3633,30 @@ func parse_post_date(raw) {
 	}
 
 	full_names := ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-	abbr_names := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 	display := full_names[month - 1] + " " + to_string(day) + ", " + to_string(year)
 
+	iso := text
+	if !canonical || year < 1000 { iso = to_string(year) + "-" + pad2(month) + "-" + pad2(day) }
+
+	return {
+		"valid": true,
+		"year": year,
+		"month": month,
+		"day": day,
+		"sort_key": year * 10000 + month * 100 + day,
+		"display": display,
+		"iso": iso
+	}
+}
+
+# Only the feed needs weekday arithmetic and RFC 822 formatting. Defer
+# both until the ordered feed window and newest date have been selected.
+func rss_date(date) {
+	if !date["valid"] { return "" }
+	year := date["year"]
+	month := date["month"]
+	day := date["day"]
+	abbr_names := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 	# Sakamoto's algorithm for day-of-week (0 = Sunday).
 	sakamoto := [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
 	y := year
@@ -3645,18 +3667,7 @@ func parse_post_date(raw) {
 	dow_names := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 	short_day := pad2(day)
 	year_text := to_string(year)
-	rfc822 := dow_names[dow] + ", " + short_day + " " + abbr_names[month - 1] + " " + year_text + " 00:00:00 +0000"
-
-	return {
-		"valid": true,
-		"year": year,
-		"month": month,
-		"day": day,
-		"sort_key": year * 10000 + month * 100 + day,
-		"display": display,
-		"rfc822": rfc822,
-		"iso": year_text + "-" + pad2(month) + "-" + short_day
-	}
+	return dow_names[dow] + ", " + short_day + " " + abbr_names[month - 1] + " " + year_text + " 00:00:00 +0000"
 }
 
 # Sort collection positions with the native string sort. Break ties by the
@@ -4419,7 +4430,13 @@ func write_feed(site_title, site_url, output_dir, newest_rfc822, posts_sorted) {
 		post_url := xml_escape(site_url + "/" + post["route"])
 		rss_description := trim(regex_replace(regex_replace(to_string(post["excerpt"]), "<[^>]+>", " "), "\\s+", " "))
 		pub_date_tag := ""
-		post_rfc822 := trim(to_string(post["date_rfc822"]))
+		post_rfc822 := ""
+		if has_key(post, "date_iso") {
+			post_rfc822 = rss_date(parse_post_date(post["date_iso"]))
+		} else {
+			# Older manual post shards already contain the formatted value.
+			post_rfc822 = trim(to_string(post["date_rfc822"]))
+		}
 		if len(post_rfc822) > 0 {
 			pub_date_tag = "<pubDate>" + post_rfc822 + "</pubDate>"
 		}
@@ -4780,7 +4797,6 @@ func build_site(settings, shared_posts) {
 	}
 	post_count := 0
 	newest_date_sort := 0
-	newest_rfc822 := ""
 	newest_iso := ""
 	# Reject incomplete or incompatible worker output before writing pages.
 	if phase == "finalize" {
@@ -4795,7 +4811,7 @@ func build_site(settings, shared_posts) {
 			post_count = post_count + summary["count"]
 			if summary["date"]["sort_key"] > newest_date_sort {
 				newest_date_sort = summary["date"]["sort_key"]
-				newest_rfc822 = summary["date"]["rfc822"]
+				newest_iso = summary["date"]["iso"]
 			}
 			has_records := path_exists(shard_records)
 			expect_records := need_records && summary["count"] > 0
@@ -5257,7 +5273,6 @@ func build_site(settings, shared_posts) {
 		if need_records {
 			if post_date["sort_key"] > newest_date_sort {
 				newest_date_sort = post_date["sort_key"]
-				newest_rfc822 = post_date["rfc822"]
 				newest_iso = post_date["iso"]
 			}
 
@@ -5269,7 +5284,7 @@ func build_site(settings, shared_posts) {
 				"excerpt": excerpt,
 				"featured_image": featured_image,
 				"tags": tags,
-				"date_rfc822": post_date["rfc822"]
+				"date_iso": post_date["iso"]
 			}
 			if archives && !post_is_draft && !meta["search_exclude"] {
 				payload["groups"] = public_groups
@@ -5571,7 +5586,7 @@ func build_site(settings, shared_posts) {
 				"date": item_date_raw,
 				"date_display": item_date_display,
 				"date_sort_key": item_date["sort_key"],
-				"date_rfc822": item_date["rfc822"],
+				"date_rfc822": rss_date(item_date),
 				"date_iso": item_date["iso"],
 				"description": description,
 				"excerpt": excerpt,
@@ -5734,6 +5749,10 @@ func build_site(settings, shared_posts) {
 	# The feed reads only the first twenty sorted records. One task fits
 	# alongside four archive, four listing and five index tasks.
 	feed_task := null
+	newest_rfc822 := ""
+	if !settings["no_aux"] && len(site_url) > 0 && newest_iso != "" {
+		newest_rfc822 = rss_date(parse_post_date(newest_iso))
+	}
 	if concurrent && !settings["no_aux"] && len(site_url) > 0 {
 		feed_task = publish_feed(settings["site_title"], site_url, output_dir, newest_rfc822, slice(posts_sorted, 0, 20))
 	}
