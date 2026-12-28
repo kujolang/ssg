@@ -636,8 +636,8 @@ func excerpt_from_html(html) {
 	return join(slice(words, 0, 30), " ") + "..."
 }
 
-func parse_frontmatter(content, source_file) {
-	meta := {
+func frontmatter_defaults() {
+	return {
 		"title": "",
 		"author": "",
 		"date": "",
@@ -650,26 +650,30 @@ func parse_frontmatter(content, source_file) {
 		"canonical": "",
 		"featured_image": "",
 		"custom_url": "",
-			"template": "",
-			"draft": false,
-			"order": 1000,
-			"excerpt": "",
-			"nav_hide": false,
-			"nav_title": "",
-			"section": "",
-			"audience": "",
-			"difficulty": "",
-			"status": "",
-			"version": "",
-			"prerequisites": [],
-			"previous": "",
-			"next": "",
-			"last_updated": "",
-			"search_exclude": false,
-			"tags": [],
-			"categories": [],
-			"taxonomies": {}
-		}
+		"template": "",
+		"draft": false,
+		"order": 1000,
+		"excerpt": "",
+		"nav_hide": false,
+		"nav_title": "",
+		"section": "",
+		"audience": "",
+		"difficulty": "",
+		"status": "",
+		"version": "",
+		"prerequisites": [],
+		"previous": "",
+		"next": "",
+		"last_updated": "",
+		"search_exclude": false,
+		"tags": [],
+		"categories": [],
+		"taxonomies": {}
+	}
+}
+
+func parse_frontmatter(content, source_file, defaults) {
+	meta := defaults
 	body := trim(content)
 
 	# Only complete delimiter lines delimit frontmatter. This preserves literal
@@ -1058,6 +1062,11 @@ func check_public_keys(ids, urls) {
 		}
 		i := i + 1
 	}
+}
+
+async func publish_index(settings, pages_data, custom_collections, record_paths) {
+	write_public_site_index(settings, pages_data, custom_collections, record_paths)
+	return true
 }
 
 func write_public_site_index(settings, pages_data, custom_collections, record_paths) {
@@ -1572,12 +1581,12 @@ func public_route_url(base_path, route) {
 	return base + clean_route
 }
 
-func public_content_record(content_type, slug, route, title, description, summary, language, searchable, projected_taxonomies, published, updated, site_url) {
+func public_content_record(content_type, slug, route, title, description, summary, language, searchable, projected_taxonomies, published, updated, base_path) {
 	record := {
 		"id": content_type + ":" + slug,
 		"type": content_type,
 		"slug": slug,
-		"url": public_route_url(site_url, route),
+		"url": base_path + normalize_route(route),
 		"title": bounded_public_text(title, 160),
 		"description": bounded_public_text(description, 320),
 		"summary": bounded_public_text(summary, 600),
@@ -3885,6 +3894,8 @@ func copy_assets(settings) {
 }
 
 func build_site(settings) {
+	defaults := frontmatter_defaults()
+	public_base := site_base_path(settings["site_url"])
 	build_start := performance_now()
 	output_dir := settings["output"]
 	content_root := settings["content"]
@@ -4087,7 +4098,7 @@ func build_site(settings) {
 
 		page_file := page_files[page_file_idx]
 		page_file_idx := page_file_idx + 1
-		parsed := parse_frontmatter(read_file(page_file), page_file)
+		parsed := parse_frontmatter(read_file(page_file), page_file, defaults)
 		meta := parsed["meta"]
 		if !settings["drafts"] && parse_bool_value(meta["draft"], false) {
 			continue
@@ -4353,7 +4364,7 @@ func build_site(settings) {
 				public_taxonomies(page_data["taxonomies"]),
 				page_published["iso"],
 				page_updated["iso"],
-				settings["site_url"]
+				public_base
 			)
 			append_file(webmcp_records_tmp, public_record_line(page_record) + "\n")
 		}
@@ -4394,7 +4405,7 @@ func build_site(settings) {
 				continue
 			}
 		}
-		parsed := parse_frontmatter(source, post_file)
+		parsed := parse_frontmatter(source, post_file, defaults)
 		meta := parsed["meta"]
 		post_is_draft := meta["draft"]
 		if !settings["drafts"] && post_is_draft {
@@ -4617,7 +4628,7 @@ func build_site(settings) {
 				projected,
 				post_date["iso"],
 				updated_iso,
-				settings["site_url"]
+				public_base
 			)
 			post_public = push(post_public, public_record_line(public_post))
 		}
@@ -4708,7 +4719,7 @@ func build_site(settings) {
 
 			item_file := collection_files[collection_file_idx]
 			collection_file_idx := collection_file_idx + 1
-			parsed := parse_frontmatter(read_file(item_file), item_file)
+			parsed := parse_frontmatter(read_file(item_file), item_file, defaults)
 			meta := parsed["meta"]
 			item_is_draft := parse_bool_value(meta["draft"], false)
 			if !settings["drafts"] && item_is_draft {
@@ -4876,7 +4887,7 @@ func build_site(settings) {
 					public_taxonomies(resolve_taxonomy_groups(meta, collection_slug, taxonomy_lookups)),
 					item_date["iso"],
 					item_updated["iso"],
-					settings["site_url"]
+					public_base
 				)
 				append_file(webmcp_records_tmp, public_record_line(public_item) + "\n")
 			}
@@ -4966,6 +4977,9 @@ func build_site(settings) {
 		}
 	}
 
+	# Workers have finished. The index reads immutable fragments and
+	# writes its own file independently of listings and auxiliary outputs.
+	index_task := null
 	if settings["webmcp"] {
 		webmcp_record_paths := [webmcp_records_tmp]
 		if phase == "finalize" {
@@ -4978,7 +4992,11 @@ func build_site(settings) {
 				webmcp_shard_idx := webmcp_shard_idx + 1
 			}
 		}
-		write_public_site_index(settings, pages_data, custom_collections, webmcp_record_paths)
+		if phase == "finalize" && !settings["no_index"] {
+			index_task = publish_index(settings, pages_data, custom_collections, webmcp_record_paths)
+		} else {
+			write_public_site_index(settings, pages_data, custom_collections, webmcp_record_paths)
+		}
 	}
 
 	total_posts := post_count
@@ -5254,6 +5272,14 @@ func build_site(settings) {
 		}
 	)
 	write_file(path_join(output_dir, "404.html"), not_found_html)
+
+	if index_task != null {
+		index_ready := await index_task
+		if index_ready != true {
+			print("Error: WebMCP publication did not complete")
+			exit(1)
+		}
+	}
 
 	# Remove streaming temp files so they never appear in the published output.
 	if path_exists(sitemap_tmp) {
