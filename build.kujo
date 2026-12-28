@@ -913,6 +913,10 @@ func publish_post_extras(settings, parts, full_path, sitemap, concurrent) {
 }
 
 func parse_frontmatter(content, source_file, defaults, schema) {
+	return parse_frontmatter_fields(content, source_file, defaults, schema, null)
+}
+
+func parse_frontmatter_fields(content, source_file, defaults, schema, term_cache) {
 	fields := {}
 	body := trim(content)
 
@@ -954,12 +958,27 @@ func parse_frontmatter(content, source_file, defaults, schema) {
 	if has_key(fields, "search_exclude") { meta["search_exclude"] = parse_bool_value(fields["search_exclude"], false) }
 	if has_key(fields, "order") { meta["order"] = parse_int_value(fields["order"], 1000) }
 	if has_key(fields, "prerequisites") { meta["prerequisites"] = to_string_array(fields["prerequisites"]) }
-	if has_key(fields, "tags") { meta["tags"] = to_string_array(fields["tags"]) }
-	if has_key(fields, "categories") { meta["categories"] = to_string_array(fields["categories"]) }
 	if has_key(fields, "taxonomies") { meta["taxonomies"] = normalize_taxonomies_map(fields["taxonomies"]) }
 
+	# Reuse label conversions only after validating the original YAML fields.
+	# Lookup results and the singular category are separate from source arrays.
+	terms_key := ""
+	cached_terms := null
+	if term_cache != null {
+		terms_key = to_json([meta["categories"], meta["tags"], trim(to_string(meta["category"]))])
+		if has_key(term_cache, terms_key) { cached_terms = term_cache[terms_key] }
+	}
+	if cached_terms != null {
+		meta["categories"] = cached_terms["source_categories"]
+		meta["tags"] = cached_terms["source_tags"]
+	} else {
+		if has_key(fields, "tags") { meta["tags"] = to_string_array(fields["tags"]) }
+		if has_key(fields, "categories") { meta["categories"] = to_string_array(fields["categories"]) }
+	}
 	return {
 		"meta": meta,
+		"terms_key": terms_key,
+		"cached_terms": cached_terms,
 		"body": body
 	}
 }
@@ -4966,7 +4985,8 @@ func build_site(settings, shared_posts) {
 		shared_posts = shared_posts["bodies"]
 	}
 	# A bounded worker-local cache for recurring taxonomy combinations.
-	article_terms := {}
+	article_terms := null
+	if article_template { article_terms = {} }
 	article_terms_count := 0
 	post_projections := {}
 	projection_count := 0
@@ -5017,7 +5037,7 @@ func build_site(settings, shared_posts) {
 				continue
 			}
 		}
-		parsed := parse_frontmatter(source, post_file, defaults, post_schema)
+		parsed := parse_frontmatter_fields(source, post_file, defaults, post_schema, article_terms)
 		meta := parsed["meta"]
 		post_is_draft := meta["draft"]
 		if !settings["drafts"] && post_is_draft {
@@ -5041,19 +5061,13 @@ func build_site(settings, shared_posts) {
 			author_name = resolve_lookup(author_key, authors_lookup, "Unknown Author")
 			previous_author = author_key
 		}
-		# The lookup tables are constant within this worker. Cache normalized
-		# terms and their escaped spans together for common article templates.
-		terms_key := ""
-		terms_hit := false
-		if article_template {
-			terms_key = to_json([meta["categories"], meta["tags"], trim(to_string(meta["category"]))])
-			terms_hit = has_key(article_terms, terms_key)
-		}
+		terms_key := parsed["terms_key"]
+		cached_terms := parsed["cached_terms"]
 		categories := []
 		tags := []
-		if terms_hit {
-			categories = article_terms[terms_key]["categories"]
-			tags = article_terms[terms_key]["tags"]
+		if cached_terms != null {
+			categories = cached_terms["categories"]
+			tags = cached_terms["tags"]
 		} else {
 			categories = meta_terms(meta, "categories", categories_lookup)
 			tags = meta_terms(meta, "tags", tags_lookup)
@@ -5152,10 +5166,11 @@ func build_site(settings, shared_posts) {
 				post_inner = replace(selected_post_template, "{{body}}", post_body_html)
 			} else if article_template && len(custom_template_name) == 0 && contains(post_body_html, "{{") == 0 && contains(to_json([title, description, author_name, post_date_display, categories, tags]), "{{") == 0 {
 				terms := {}
-				if terms_hit {
-					terms = article_terms[terms_key]
+				if cached_terms != null {
+					terms = cached_terms
 				} else {
 					terms = {
+						"source_categories": meta["categories"], "source_tags": meta["tags"],
 						"categories": categories, "tags": tags,
 						"categories_html": taxonomy_terms_html(categories),
 						"tags_html": taxonomy_terms_html(tags)

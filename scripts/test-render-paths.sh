@@ -165,16 +165,24 @@ assert_output_contains 'Posts generated: 0'
 assert_path_missing output/.kujo-summary-0.tmp
 # Repeated groups still deduplicate case variants, preserve article order
 # and keep a changed author from leaking into the next post.
-echo '<article>{{author}} {{body}}</article>' > templates/post.html
+echo '<article>{{author}} {{categories}} {{body}}</article>' > templates/post.html
 for i in 1 2 3; do
 	author='Alice'
-	if [ "$i" = 3 ]; then author='Bob'; fi
-	printf '%s\ntitle: Entry %s\nauthor: %s\ntags: [Blue, blue, Green]\n%s\nBody\n' \
-		--- "$i" "$author" --- > "content/posts/item-$i.md"
+	category='West'
+	if [ "$i" = 3 ]; then author='Bob'; category='East'; fi
+	printf '%s\ntitle: Entry %s\nauthor: %s\ntags: [Blue, blue, Green]\ncategories: " Local , News "\ncategory: %s\n%s\nBody\n' \
+		--- "$i" "$author" "$category" --- > "content/posts/item-$i.md"
 done
-run_expect_success "${build[@]}" --taxonomy-archives --posts-per-page 3 --blog-slug journal --output recurring
+archive_args=(--taxonomy-archives --llms-full --posts-per-page 3 --blog-slug journal)
+run_expect_success "${build[@]}" "${archive_args[@]}" --output recurring
 assert_file_contains recurring/journal/item-2/index.html 'Alice'
 assert_file_contains recurring/journal/item-3/index.html 'Bob'
+# Reusing scalar categories must preserve normalization and singular overrides.
+assert_file_contains recurring/journal/item-2/index.html 'Alice Local, News, West '
+assert_file_contains recurring/journal/item-3/index.html 'Bob Local, News, East '
+assert_file_contains recurring/categories/west/index.html 'journal/item-2/'
+assert_file_not_contains recurring/categories/west/index.html 'journal/item-3/'
+assert_file_contains recurring/categories/east/index.html 'journal/item-3/'
 assert_path_exists recurring/journal/item-3.html
 for tag in blue green; do
 	grep -o 'journal/item-[0-9]/' "recurring/tags/$tag/index.html" > links
