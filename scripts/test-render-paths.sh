@@ -48,6 +48,16 @@ assert_output_contains '5 shards, 5 concurrent'
 assert_output_contains 'Posts generated: 3'
 diff -r serial parallel
 
+# A rejected automatic task must stop the build before finalization.
+printf '\377\376' > content/posts/broken.md
+run_expect_failure "${parallel[@]}" auto auto --site-url https://example.org --output rejected
+assert_output_contains 'broken.md'
+assert_path_missing rejected/index.html
+assert_path_missing rejected/sitemap.xml
+rm content/posts/broken.md
+run_expect_failure "${build[@]}" --phase parallel --shards 65
+assert_output_contains 'Parallel worker count must not exceed 64'
+
 # Direct children and nested files above succeeded. Neither an external
 # file nor a linked child should be admitted by the manifest reader.
 run_expect_success "${build[@]}" --phase setup --output checked

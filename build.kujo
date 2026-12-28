@@ -3965,8 +3965,8 @@ func normalize_settings(settings) {
 	if len(phase) == 0 {
 		phase := "full"
 	}
-	if !string_in_list(phase, ["full", "setup", "posts", "finalize"]) {
-		result["errors"] = push(result["errors"], "Invalid value for phase: " + to_string(settings["phase"]) + " (expected full, setup, posts, or finalize)")
+	if !string_in_list(phase, ["full", "setup", "posts", "finalize", "parallel"]) {
+		result["errors"] = push(result["errors"], "Invalid value for phase: " + to_string(settings["phase"]) + " (expected full, setup, posts, finalize, or parallel)")
 		phase := "full"
 	}
 	settings["phase"] = phase
@@ -3975,6 +3975,9 @@ func normalize_settings(settings) {
 	if !is_integer_text(raw_shards) || settings["shards"] < 1 {
 		result["errors"] = push(result["errors"], "Invalid value for shards: " + to_string(raw_shards) + " (expected positive integer)")
 		settings["shards"] = 1
+	}
+	if phase == "parallel" && settings["shards"] > 64 {
+		result["errors"] = push(result["errors"], "Parallel worker count must not exceed 64")
 	}
 	if settings["shards"] > 256 {
 		result["errors"] = push(result["errors"], "Invalid value for shards: " + to_string(raw_shards) + " (must not exceed 256)")
@@ -4053,7 +4056,7 @@ func copy_assets(settings) {
 	}
 }
 
-func build_site(settings) {
+func build_site(settings, shared_posts) {
 	defaults := frontmatter_defaults()
 	public_base := site_base_path(settings["site_url"])
 	build_start := performance_now()
@@ -4107,7 +4110,7 @@ func build_site(settings) {
 		# re-listing the (potentially huge) posts directory, which avoids both
 		# redundant work and filesystem contention when many workers list the
 		# same large directory concurrently.
-		if phase == "setup" {
+		if phase == "setup" && shared_posts == null {
 			setup_post_files := markdown_files(path_join(content_root, "posts"))
 			write_file(path_join(output_dir, ".kujo-post-manifest.json"), to_json(setup_post_files) + "\n")
 		}
@@ -4193,6 +4196,9 @@ func build_site(settings) {
 	uses_post_manifest := false
 	if phase == "full" {
 		post_files = markdown_files(posts_root)
+	} else if phase == "posts" && shared_posts != null {
+		# Only the in-process coordinator supplies this immutable discovery list.
+		post_files = shared_posts
 	} else if phase == "posts" {
 		post_manifest := path_join(output_dir, ".kujo-post-manifest.json")
 		if path_exists(post_manifest) {
@@ -5455,6 +5461,51 @@ func build_site(settings) {
 	])
 }
 
+async func render_post_shard(config, files) {
+	build_site(config, files)
+	return true
+}
+
+func elapsed_seconds(start, finish) {
+	tenths := to_int((finish - start + 50) / 100)
+	return to_string(tenths / 10) + "." + to_string(tenths % 10)
+}
+
+# Use one VM invocation for a single batch. Manual phases still exchange a
+# validated manifest when shards run in different processes.
+func build_parallel(settings) {
+	start := performance_now()
+	print("[1/3] setup")
+	build_site({...settings, "phase": "setup"}, [])
+	files := markdown_files(path_join(settings["content"], "posts"))
+	ready := performance_now()
+	count := settings["shards"]
+	label := to_string(count)
+	print("[2/3] rendering posts: " + label + " shards, " + label + " at a time")
+	tasks := []
+	i := 0
+	loop {
+		if i >= count { break }
+		worker := {...settings, "phase": "posts", "shard": i}
+		tasks = push(tasks, render_post_shard(worker, files))
+		i := i + 1
+	}
+	i := 0
+	loop {
+		if i >= count { break }
+		task := tasks[i]
+		done := await task
+		if !done { exit(1) }
+		i := i + 1
+	}
+	rendered := performance_now()
+	print("[3/3] finalize")
+	build_site({...settings, "phase": "finalize"}, null)
+	finished := performance_now()
+	print("  phases: setup=" + elapsed_seconds(start, ready) + "s  render=" + elapsed_seconds(ready, rendered) + "s  finalize=" + elapsed_seconds(rendered, finished) + "s")
+	print("Parallel build complete in " + elapsed_seconds(start, finished) + "s (" + label + " shards, " + label + " concurrency)")
+}
+
 func report_build_errors(errors, inspect_config) {
 	if inspect_config {
 		print(to_json({"schema_version": "kujo-ssg-config/v1", "ok": false, "errors": errors}))
@@ -5527,4 +5578,8 @@ if inspect_config {
 if settings["watch"] {
 	print("Warning: --watch is currently not implemented.")
 }
-build_site(settings)
+if settings["phase"] == "parallel" {
+	build_parallel(settings)
+} else {
+	build_site(settings, null)
+}

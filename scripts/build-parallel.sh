@@ -1,10 +1,6 @@
 #!/bin/bash
-# Parallel (multi-process) build orchestrator for Kujo SSG.
-#
-# Mirrors how fast SSGs (incl. the reference SSG) scale: shard the embarrassingly-parallel
-# per-post rendering across CPU cores using independent `kujo run` processes,
-# then merge. The default single-process `kujo run ./build.kujo` is unchanged;
-# this is an opt-in fast path for large sites.
+# Auto/auto runs concurrent post tasks in a single Kujo process.
+# Explicit sizing keeps independent processes and fixed batches.
 #
 # Usage:
 #   bash scripts/build-parallel.sh <shards|auto> <concurrency|auto> [build args...]
@@ -36,6 +32,12 @@ for a in "$@"; do
     esac
 done
 
+if [ "$SHARDS" = auto ] && [ "$CONCURRENCY" = auto ]; then
+    IN_PROCESS=1
+else
+    IN_PROCESS=0
+fi
+
 CORES="$( (sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8) )"
 if ! [[ "$CORES" =~ ^[0-9]+$ ]] || [ "$CORES" -lt 1 ]; then
     CORES=8
@@ -66,6 +68,11 @@ fi
 if [ "$CONCURRENCY" -gt 64 ]; then
     echo "concurrency must not exceed 64" >&2
     exit 2
+fi
+
+# Older site scripts and benchmark baselines only support manual phases.
+if [ "$IN_PROCESS" = 1 ] && grep -q '^func build_parallel(' "$BUILD"; then
+    exec "$KUJO" run "$BUILD" -- --phase parallel --shards "$SHARDS" "$@"
 fi
 
 start=$(date +%s.%N)

@@ -134,7 +134,7 @@ kujo serve output --port 8080
 ### Parallel builds for large sites
 
 For large sites, render post shards across CPU cores with the parallel
-orchestrator (mirrors how multiprocessing SSGs scale). Output is byte-identical
+orchestrator. Output is byte-identical
 to the single-process build (sitemap URL order aside):
 
 ```bash
@@ -154,8 +154,10 @@ bash scripts/build-parallel.sh auto auto --posts-at-root \
   --no-index --no-aux --no-webmcp --no-aliases
 ```
 
-Automatic shard selection uses one shard per
-worker. The default concurrency is the detected CPU count, capped at 64.
+With `auto auto`, one Kujo process shares the discovered post paths across
+concurrent tasks. Supplying a number for either argument selects separate
+worker processes. Automatic shard selection uses one shard per worker.
+The default concurrency is the detected CPU count, capped at 64.
 With listings or auxiliary outputs enabled, the generator keeps its sorted
 post index. WebMCP can still generate searchable excerpts without that index.
 Static templates wrapping only `{{body}}` and `{{content}}` avoid computing
@@ -164,8 +166,9 @@ drafts, URL and template overrides, and featured images.
 
 The wrapper owns `--phase`, `--shard`, and `--shards`. Omit those
 flags in build arguments. A failed worker batch stops subsequent batches and
-prevents finalization. Internally this drives `build.kujo`'s `--phase setup|posts|finalize` and
-`--shard i --shards N` flags; the default `kujo run ./build.kujo` remains a normal
+prevents finalization. The wrapper selects `--phase parallel` for automatic
+builds and `--phase setup|posts|finalize` with `--shard i --shards N` for
+separate processes. The default `kujo run ./build.kujo` remains a normal
 single-process build. Each worker reports its post count and newest date.
 Finalization rejects missing or incompatible worker summaries.
 See the [1,000 and 10,000 article measurements](docs/audits/article-builds-2026-12-27.md) for timings and workload limits.
