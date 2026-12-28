@@ -1,0 +1,67 @@
+session,posts,round,engine,ms,files,article_bytes,phases
+field,1000,1,Qwik,9158,,3194272,
+field,1000,1,Hugo,563,,1436679,
+field,1000,1,Astro,4500,,1414786,
+field,1000,1,Next,11325,,4469572,
+field,1000,1,Eleventy,2019,,1414786,
+field,1000,2,Astro,4203,,1414786,
+field,1000,2,Next,11439,,4469572,
+field,1000,2,Eleventy,1946,,1414786,
+field,1000,2,Qwik,8150,,3194254,
+field,1000,2,Hugo,592,,1436679,
+field,1000,3,Eleventy,1851,,1414786,
+field,1000,3,Qwik,7581,,3194320,
+field,1000,3,Hugo,573,,1436679,
+field,1000,3,Astro,3884,,1414786,
+field,1000,3,Next,12296,,4469572,
+field,10000,1,Qwik,23376,,31962644,
+field,10000,1,Hugo,4971,,14396682,
+field,10000,1,Astro,20277,,14167788,
+field,10000,1,Next,27568,,44735576,
+field,10000,1,Eleventy,20750,,14167788,
+field,10000,2,Astro,22458,,14167788,
+field,10000,2,Next,29767,,44735576,
+field,10000,2,Eleventy,25386,,14167788,
+field,10000,2,Qwik,31118,,31962584,
+field,10000,2,Hugo,6986,,14396682,
+field,10000,3,Eleventy,33216,,14167788,
+field,10000,3,Qwik,36595,,31962548,
+field,10000,3,Hugo,7096,,14396682,
+field,10000,3,Astro,24550,,14167788,
+field,10000,3,Next,29620,,44735576,
+matched,1000,1,Kujo,740,,1415786,
+matched,1000,1,Hugo,644,,1436679,
+matched,1000,2,Hugo,633,,1436679,
+matched,1000,2,Kujo,699,,1415786,
+matched,1000,3,Kujo,753,,1415786,
+matched,1000,3,Hugo,601,,1436679,
+matched,10000,1,Kujo,3329,,14177788,
+matched,10000,1,Hugo,5476,,14396682,
+matched,10000,2,Hugo,4972,,14396682,
+matched,10000,2,Kujo,3119,,14177788,
+matched,10000,3,Kujo,3259,,14177788,
+matched,10000,3,Hugo,4934,,14396682,
+publishing,1000,1,Before,1435,2169,,phases: setup=0.1s  render=0.9s  finalize=0.3s
+publishing,1000,1,Kujo,1280,2169,,phases: setup=0.1s  render=0.8s  finalize=0.2s
+publishing,1000,1,Hugo,965,2235,,
+publishing,1000,2,Hugo,978,2235,,
+publishing,1000,2,Kujo,1239,2169,,phases: setup=0.1s  render=0.8s  finalize=0.2s
+publishing,1000,2,Before,1340,2169,,phases: setup=0.1s  render=0.9s  finalize=0.3s
+publishing,1000,3,Kujo,1136,2169,,phases: setup=0.1s  render=0.7s  finalize=0.2s
+publishing,1000,3,Hugo,876,2235,,
+publishing,1000,3,Before,1326,2169,,phases: setup=0.1s  render=0.9s  finalize=0.3s
+publishing,1000,4,Before,1232,2169,,phases: setup=0.1s  render=0.8s  finalize=0.3s
+publishing,1000,4,Hugo,1030,2235,,
+publishing,1000,4,Kujo,1120,2169,,phases: setup=0.1s  render=0.7s  finalize=0.2s
+publishing,10000,1,Before,9848,21609,,phases: setup=0.4s  render=7.2s  finalize=2.2s
+publishing,10000,1,Kujo,8117,21609,,phases: setup=0.4s  render=6.1s  finalize=1.6s
+publishing,10000,1,Hugo,8377,22035,,
+publishing,10000,2,Hugo,8450,22035,,
+publishing,10000,2,Kujo,8750,21609,,phases: setup=0.4s  render=6.5s  finalize=1.8s
+publishing,10000,2,Before,10166,21609,,phases: setup=0.7s  render=7.3s  finalize=2.1s
+publishing,10000,3,Kujo,8096,21609,,phases: setup=0.4s  render=6.0s  finalize=1.7s
+publishing,10000,3,Hugo,10791,22035,,
+publishing,10000,3,Before,9681,21609,,phases: setup=0.4s  render=7.1s  finalize=2.2s
+publishing,10000,4,Before,9240,21609,,phases: setup=0.4s  render=6.9s  finalize=1.9s
+publishing,10000,4,Hugo,8643,22035,,
+publishing,10000,4,Kujo,9445,21609,,phases: setup=0.4s  render=7.0s  finalize=1.9s
