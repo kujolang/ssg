@@ -1,5 +1,44 @@
 # Taxonomy archives and the 10,000-post timing change
 
+## Full publishing on the shared Mac
+
+[All 18 measurements](archive-full-trials-2026-12-28.csv) include four
+alternating pairs per size and one previous-revision control per size.
+The following numbers are medians in seconds. This Mac was under variable
+background load. The results do not establish an idle-host advantage.
+
+| Posts | Kujo a00e8a6 | Hugo 0.173.2 | Kujo wins | Reduction in median time |
+|---:|---:|---:|---:|---:|
+| 1,000 | 1.1555 | 1.5345 | 4/4 | 24.7% |
+| 10,000 | 15.2035 | 21.939 | 4/4 | 30.7% |
+
+The first round ran at normal priority, followed by three rounds at the
+same reduced scheduling priority for both engines (`nice -n 10`). Each
+round ran both generators on the same 12-thread Intel Mac with the
+experimental Kujo VM `09ab7523` and native Hugo. Startup and file writes
+count toward elapsed time. Input preparation, cleanup and verification
+do not. No measured pair was discarded. Kujo wrote 2,414 and 24,014
+files respectively. Hugo wrote 2,235 and 22,035.
+
+In round one the previous revision `d3d15e0` ran after the comparison
+pair. The largest observed improvement was in the combined finalization
+phase. At 10,000 posts it took 37.0 s previously and 1.8 s in the optimized
+build in that round. The new code avoids rereading eligible Markdown within
+its memory budget, collects term membership while listings render and
+assigns separate directories to archive writers. This single comparison
+cannot isolate the individual costs. All four optimized finalization
+measurements ranged from 1.8 to 7.9 seconds at 10,000 posts.
+
+A separate two-shard comparison with 300 posts produced byte-identical
+site trees before and after optimization. The 513-post contract also
+compares serial and concurrent rendering, including full-text ordering,
+paginated terms and archive sitemap entries.
+
+The two-vCPU Linux Rig Launch host did not meet the three-second idle
+requirement during either of two ten-minute waits. No timed run began
+there. Existing workloads were left running. A result on released Linux
+Kujo 1.11.0 should be reported separately from the experimental Mac VM.
+
 ## What the earlier 10% measured
 
 The [original trials](agent-workflow-trials-2026-12-28.csv) measured a
