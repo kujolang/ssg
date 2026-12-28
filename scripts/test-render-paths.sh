@@ -144,6 +144,24 @@ mkdir content/posts
 run_expect_success "${parallel[@]}" 2 2 "${lean[@]}"
 assert_output_contains 'Posts generated: 0'
 assert_path_missing output/.kujo-summary-0.tmp
+# Repeated groups still deduplicate case variants, preserve article order
+# and keep a changed author from leaking into the next post.
+echo '<article>{{author}} {{body}}</article>' > templates/post.html
+for i in 1 2 3; do
+	author='Alice'
+	if [ "$i" = 3 ]; then author='Bob'; fi
+	printf '%s\ntitle: Entry %s\nauthor: %s\ntags: [Blue, blue, Green]\n%s\nBody\n' \
+		--- "$i" "$author" --- > "content/posts/item-$i.md"
+done
+run_expect_success "${build[@]}" --taxonomy-archives --posts-per-page 3 --blog-slug journal --output recurring
+assert_file_contains recurring/journal/item-2/index.html 'Alice'
+assert_file_contains recurring/journal/item-3/index.html 'Bob'
+assert_path_exists recurring/journal/item-3.html
+for tag in blue green; do
+	grep -o 'journal/item-[0-9]/' "recurring/tags/$tag/index.html" > links
+	diff <(printf 'journal/item-%s/\n' 1 2 3) links
+done
+rm content/posts/item-*.md
 # Cross the 256-post flush boundary and interleave recurring taxonomies.
 echo '<article>{{title}} {{date}} {{tags_html}} {{body}}</article>' > templates/post.html
 for ((i=1; i<=257; i++)); do

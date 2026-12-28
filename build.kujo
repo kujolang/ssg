@@ -398,14 +398,7 @@ func markdown_files(directory) {
 		return files
 	}
 	entries := sort(list_dir(directory))
-	entry_idx := 0
-	loop {
-		if entry_idx >= len(entries) {
-			break
-		}
-
-		entry := entries[entry_idx]
-		entry_idx := entry_idx + 1
+	for entry in entries {
 		full_path := path_join(directory, entry)
 		if path_is_symlink(full_path) {
 			print("Warning: Skipped symlink while scanning content: " + full_path)
@@ -436,14 +429,7 @@ func to_string_array(value) {
 		return out
 	}
 	if is_array(value) {
-		item_idx := 0
-		loop {
-			if item_idx >= len(value) {
-				break
-			}
-
-			item := value[item_idx]
-			item_idx := item_idx + 1
+		for item in value {
 			clean := trim_quotes(to_string(item))
 			if len(clean) > 0 {
 				out = push(out, clean)
@@ -460,14 +446,7 @@ func to_string_array(value) {
 		text := substring(text, 1, len(text) - 1)
 	}
 	parts := split(text, ",")
-	part_idx := 0
-	loop {
-		if part_idx >= len(parts) {
-			break
-		}
-
-		part := parts[part_idx]
-		part_idx := part_idx + 1
+	for part in parts {
 		clean := trim_quotes(part)
 		if len(clean) > 0 {
 			out = push(out, clean)
@@ -497,14 +476,7 @@ func push_unique_string(values, value) {
 
 func merge_unique_strings(left, right) {
 	out := left
-	i := 0
-	loop {
-		if i >= len(right) {
-			break
-		}
-		out = push_unique_string(out, right[i])
-		i := i + 1
-	}
+	for item in right { out = push_unique_string(out, item) }
 	return out
 }
 
@@ -774,6 +746,10 @@ func archive_range(context, records, first, stop) {
 	directories := {}
 	documents := []
 	paths := {}
+	# Each range owns its buckets. Cache only small recurring groups after
+	# resolving names, deduplicating labels and checking slug collisions.
+	resolved := {}
+	resolved_count := 0
 	i := first
 	loop {
 		if i >= stop { break }
@@ -796,6 +772,14 @@ func archive_range(context, records, first, stop) {
 		}
 		if !context["archives"] || has_key(post, "groups") == 0 { continue }
 		link := archive_link(base, post["route"], post["title"])
+		group_key := to_json(post["groups"])
+		if has_key(resolved, group_key) {
+			for bucket in resolved[group_key] {
+				members[bucket] = push(members[bucket], link)
+			}
+			continue
+		}
+		buckets := []
 		for name in keys(post["groups"]) {
 			prefix := clean_slug(name) + "/"
 			for term in merge_unique_strings([], post["groups"][name]) {
@@ -811,8 +795,13 @@ func archive_range(context, records, first, stop) {
 					directories[prefix] = name
 				}
 				bucket := paths[id]
+				buckets = push(buckets, bucket)
 				members[bucket] = push(members[bucket], link)
 			}
+		}
+		if resolved_count < 128 && byte_length(group_key) <= 1024 {
+			resolved[group_key] = buckets
+			resolved_count = resolved_count + 1
 		}
 	}
 	return {"labels": labels, "members": members, "directories": directories, "docs": documents}
@@ -929,7 +918,7 @@ func parse_frontmatter(content, source_file, defaults, schema) {
 
 	# Match complete delimiter lines in the native regex engine. Slice at
 	# the first closing line so later Markdown rules remain byte-identical.
-	if starts_with(body, "---") && regex_match(content, "\\A[^\\S\\n]*---[^\\S\\n]*(\\n|$)") {
+	if starts_with(body, "---") && (starts_with(content, "---\n") || regex_match(content, "\\A[^\\S\\n]*---[^\\S\\n]*(\\n|$)")) {
 		headers := regex_find_all(content, "(?ms)\\A[^\\S\\n]*---[^\\S\\n]*\\n.*?^[^\\S\\n]*---[^\\S\\n]*$")
 		if len(headers) == 0 {
 			if schema != null { publishing_error("Invalid frontmatter in " + source_file) }
@@ -1347,7 +1336,7 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 			end_idx := total_posts
 		}
 
-		cards := ""
+		card_parts := []
 		i := start_idx
 		loop {
 			if i >= end_idx {
@@ -1357,10 +1346,11 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 			if collect_links {
 				post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
 			}
-			cards := cards + listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article")
+			card_parts = push(card_parts, listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article"))
 			i := i + 1
 		}
 
+		cards := join(card_parts, "")
 		index_posts_html := "<ul class=\"card-grid\">" + cards + "</ul>"
 		index_pagination := build_pagination_links(page_num, total_pages, "")
 		index_content := "<main class=\"container max-w-2xl m-auto py-10 px-4\" id=\"main-content\"><h1 class=\"text-6xl font-bold mb-8 pb-8 text-links font-heading-bold border-b border-primary page-title\">" + html_escape(settings["site_title"]) + "</h1>" + index_posts_html + index_pagination + "</main>"
@@ -1421,7 +1411,7 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 				blog_route := settings["blog_slug"] + "/page/" + to_string(page_num) + "/"
 			}
 
-			blog_posts_html := "<ul class=\"card-grid\">" + cards + "</ul>"
+			blog_posts_html := index_posts_html
 			blog_pagination := build_pagination_links(page_num, total_pages, settings["blog_slug"] + "/")
 			blog_content := "<main class=\"container max-w-2xl m-auto py-10 px-4\" id=\"main-content\"><h1 class=\"text-6xl font-bold mb-8 pb-8 text-links font-heading-bold border-b border-primary page-title\">Blog</h1>" + blog_posts_html + blog_pagination + "</main>"
 			if len(blog_listing_template) > 0 {
@@ -2948,7 +2938,10 @@ func write_route_page(output_dir, route, html, aliases) {
 		return null
 	}
 	dir_route := substring(clean_route, 0, len(clean_route) - 1)
-	full_dir := path_join(output_dir, dir_route)
+	write_directory_page(path_join(output_dir, dir_route), clean_route, html, aliases)
+}
+
+func write_directory_page(full_dir, clean_route, html, aliases) {
 	ensure_dir(full_dir)
 	write_file(path_join(full_dir, "index.html"), html)
 	if !aliases {
@@ -3642,7 +3635,9 @@ func parse_post_date(raw) {
 	}
 	dow := (y + y / 4 - y / 100 + y / 400 + sakamoto[month - 1] + day) % 7
 	dow_names := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-	rfc822 := dow_names[dow] + ", " + pad2(day) + " " + abbr_names[month - 1] + " " + to_string(year) + " 00:00:00 +0000"
+	short_day := pad2(day)
+	year_text := to_string(year)
+	rfc822 := dow_names[dow] + ", " + short_day + " " + abbr_names[month - 1] + " " + year_text + " 00:00:00 +0000"
 
 	return {
 		"valid": true,
@@ -3652,7 +3647,7 @@ func parse_post_date(raw) {
 		"sort_key": year * 10000 + month * 100 + day,
 		"display": display,
 		"rfc822": rfc822,
-		"iso": to_string(year) + "-" + pad2(month) + "-" + pad2(day)
+		"iso": year_text + "-" + pad2(month) + "-" + short_day
 	}
 }
 
@@ -3789,19 +3784,6 @@ func sitemap_url_entry(site_url, route, lastmod_iso, blog_prefix) {
 	}
 	entry = entry + "    <changefreq>" + changefreq + "</changefreq>\n    <priority>" + priority + "</priority>\n  </url>\n"
 	return entry
-}
-
-func encode_post_record_field(value) {
-	encoded := to_string(value)
-	if !regex_match(encoded, "[%,\\t\\r\\n]") {
-		return encoded
-	}
-	encoded = replace(encoded, "%", "%25")
-	encoded = replace(encoded, "\t", "%09")
-	encoded = replace(encoded, "\n", "%0A")
-	encoded = replace(encoded, "\r", "%0D")
-	encoded = replace(encoded, ",", "%2C")
-	return encoded
 }
 
 # Each worker writes its completion marker last, even for an empty shard.
@@ -4956,10 +4938,15 @@ func build_site(settings, shared_posts) {
 	# path to the adapter and site index, even with a custom blog prefix.
 	post_script := ""
 	if do_posts && settings["webmcp"] { post_script = webmcp_script(settings, post_prefix + "post/") }
+	previous_author := ""
+	author_name := "Unknown Author"
 	previous_date := null
 	previous_parsed := null
 	watch_digest := ""
 	if incremental { watch_digest = env("KUJO_SSG_WATCH_CHILD") }
+	# Both the blog prefix and post slug are single clean path segments.
+	post_root := output_dir
+	if len(post_prefix) > 0 { post_root = path_join(output_dir, settings["blog_slug"]) }
 	post_file_idx := shard
 	loop {
 		if post_file_idx >= len(post_files) || !do_posts {
@@ -5009,7 +4996,11 @@ func build_site(settings, shared_posts) {
 			title := base_name
 		}
 
-		author_name := resolve_lookup(meta["author"], authors_lookup, "Unknown Author")
+		author_key := meta["author"]
+		if type(author_key) != "string" || author_key != previous_author {
+			author_name = resolve_lookup(author_key, authors_lookup, "Unknown Author")
+			previous_author = author_key
+		}
 		# The lookup tables are constant within this worker. Cache normalized
 		# terms and their escaped spans together for common article templates.
 		terms_key := ""
@@ -5220,7 +5211,7 @@ func build_site(settings, shared_posts) {
 				write_file_atomic_beneath(".kujo-ssg-cache", cache_file, to_json({"key": cache_key, "html": post_html, "excerpt": excerpt}), true)
 			}
 		}
-		write_route_page(output_dir, route, post_html, make_aliases)
+		write_directory_page(path_join(post_root, slug), route, post_html, make_aliases)
 
 		if want_sitemap {
 			post_sitemap = push(post_sitemap, sitemap_url_entry(site_url, route, post_date["iso"], blog_prefix))
@@ -5270,7 +5261,7 @@ func build_site(settings, shared_posts) {
 				}
 				if has_key(payload, "doc") == 0 { payload["source"] = post_file }
 			}
-			post_record := post_sort_key + "\t" + encode_post_record_field(route) + "\t" + to_json(payload)
+			post_record := post_sort_key + "\t" + route + "\t" + to_json(payload)
 			post_records = push(post_records, post_record)
 		}
 		if settings["webmcp"] && !post_is_draft {
