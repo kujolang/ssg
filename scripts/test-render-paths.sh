@@ -188,6 +188,13 @@ for tag in blue green; do
 	grep -o 'journal/item-[0-9]/' "recurring/tags/$tag/index.html" > links
 	diff <(printf 'journal/item-%s/\n' 1 2 3) links
 done
+# Disabling listing pages must preserve the other outputs from the same rows.
+run_expect_success "${build[@]}" "${archive_args[@]}" --no-index --phase parallel --shards 2 --output archives-only
+assert_path_missing archives-only/index.html
+assert_path_missing archives-only/journal/index.html
+for path in tags llms.txt llms-full.txt feed/index.xml; do
+	diff -r "recurring/$path" "archives-only/$path"
+done
 rm content/posts/item-*.md
 # Cross the 256-post flush boundary and interleave recurring taxonomies.
 echo '<article>{{title}} {{date}} {{tags_html}} {{body}}</article>' > templates/post.html

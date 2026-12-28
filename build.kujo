@@ -733,80 +733,6 @@ func archive_route(prefix, page) {
 	return prefix + "page/" + to_string(page) + "/"
 }
 
-# Decode contiguous portions of the sorted index. A worker owns its term
-# buckets and returns them in post order, regardless of task completion order.
-async func collect_archive_range(context, records, first, stop) {
-	return archive_range(context, records, first, stop)
-}
-
-func archive_range(context, records, first, stop) {
-	base := context["base"]
-	labels := {}
-	members := {}
-	directories := {}
-	documents := []
-	paths := {}
-	# Each range owns its buckets. Cache only small recurring groups after
-	# resolving names, deduplicating labels and checking slug collisions.
-	resolved := {}
-	resolved_count := 0
-	i := first
-	loop {
-		if i >= stop { break }
-		post := parse_post_record(records[i])
-		i = i + 1
-		if context["full"] {
-			if has_key(post, "doc") && context["bodies"] != null {
-				ref := post["doc"]
-				documents = push(documents, context["bodies"][ref[0]][ref[1]])
-			} else if has_key(post, "source") {
-				file := post["source"]
-				if !ends_with(file, ".md") || path_is_symlink(file) || !path_is_within_root(file, context["root"]) {
-					publishing_error("Invalid full-text source")
-				}
-				parsed := parse_frontmatter(read_file(file), file, context["defaults"], null)
-				if !parsed["meta"]["draft"] && !parsed["meta"]["search_exclude"] {
-					documents = push(documents, document_text(context["site"], post["route"], post["title"], parsed["body"]))
-				}
-			}
-		}
-		if !context["archives"] || has_key(post, "groups") == 0 { continue }
-		link := archive_link(base, post["route"], post["title"])
-		group_key := to_json(post["groups"])
-		if has_key(resolved, group_key) {
-			for bucket in resolved[group_key] {
-				members[bucket] = push(members[bucket], link)
-			}
-			continue
-		}
-		buckets := []
-		for name in keys(post["groups"]) {
-			prefix := clean_slug(name) + "/"
-			for term in merge_unique_strings([], post["groups"][name]) {
-				id := prefix + term
-				if has_key(paths, id) == 0 {
-					key := prefix + clean_slug(term) + "/"
-					if has_key(labels, key) && labels[key] != term {
-						publishing_error("Ambiguous taxonomy slug " + key)
-					}
-					paths[id] = key
-					labels[key] = term
-					members[key] = []
-					directories[prefix] = name
-				}
-				bucket := paths[id]
-				buckets = push(buckets, bucket)
-				members[bucket] = push(members[bucket], link)
-			}
-		}
-		if resolved_count < 128 && byte_length(group_key) <= 1024 {
-			resolved[group_key] = buckets
-			resolved_count = resolved_count + 1
-		}
-	}
-	return {"labels": labels, "members": members, "directories": directories, "docs": documents}
-}
-
 # Each term has a disjoint directory. Only the coordinator writes the sitemap.
 async func publish_terms(settings, base, terms, sitemap) {
 	return write_terms(settings, base, terms, sitemap)
@@ -1343,6 +1269,19 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 	featured_posts_cards := context["featured_posts_cards"]
 	urls := []
 	post_links := []
+	listings := !settings["no_index"]
+	archives := context["archives"]
+	full_text := context["full"]
+	base := context["base"]
+	labels := {}
+	members := {}
+	directories := {}
+	documents := []
+	paths := {}
+	# Each range owns its buckets. Cache only small recurring groups after
+	# resolving names, deduplicating labels and checking slug collisions.
+	resolved := {}
+	resolved_count := 0
 	page_num := first_page
 	loop {
 		if page_num > last_page {
@@ -1365,8 +1304,62 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 			if collect_links {
 				post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
 			}
-			card_parts = push(card_parts, listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article"))
+			if listings {
+				card_parts = push(card_parts, listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article"))
+			}
 			i := i + 1
+			if full_text {
+				if has_key(post, "doc") && context["bodies"] != null {
+					ref := post["doc"]
+					documents = push(documents, context["bodies"][ref[0]][ref[1]])
+				} else if has_key(post, "source") {
+					file := post["source"]
+					if !ends_with(file, ".md") || path_is_symlink(file) || !path_is_within_root(file, context["root"]) {
+						publishing_error("Invalid full-text source")
+					}
+					parsed := parse_frontmatter(read_file(file), file, context["defaults"], null)
+					if !parsed["meta"]["draft"] && !parsed["meta"]["search_exclude"] {
+						documents = push(documents, document_text(site_url, post["route"], post["title"], parsed["body"]))
+					}
+				}
+			}
+			if !archives || has_key(post, "groups") == 0 { continue }
+			link := archive_link(base, post["route"], post["title"])
+			group_key := to_json(post["groups"])
+			if has_key(resolved, group_key) {
+				for bucket in resolved[group_key] {
+					members[bucket] = push(members[bucket], link)
+				}
+				continue
+			}
+			buckets := []
+			for name in keys(post["groups"]) {
+				prefix := clean_slug(name) + "/"
+				for term in merge_unique_strings([], post["groups"][name]) {
+					id := prefix + term
+					if has_key(paths, id) == 0 {
+						key := prefix + clean_slug(term) + "/"
+						if has_key(labels, key) && labels[key] != term {
+							publishing_error("Ambiguous taxonomy slug " + key)
+						}
+						paths[id] = key
+						labels[key] = term
+						members[key] = []
+						directories[prefix] = name
+					}
+					bucket := paths[id]
+					buckets = push(buckets, bucket)
+					members[bucket] = push(members[bucket], link)
+				}
+			}
+			if resolved_count < 128 && byte_length(group_key) <= 1024 {
+				resolved[group_key] = buckets
+				resolved_count = resolved_count + 1
+			}
+		}
+		if !listings {
+			page_num := page_num + 1
+			continue
 		}
 
 		cards := join(card_parts, "")
@@ -1474,7 +1467,8 @@ func write_listing_range(context, posts_sorted, first_page, last_page) {
 
 		page_num := page_num + 1
 	}
-	return {"urls": join(urls, ""), "links": join(post_links, "")}
+	return {"urls": join(urls, ""), "links": join(post_links, ""),
+		"extras": {"labels": labels, "members": members, "directories": directories, "docs": documents}}
 }
 
 async func read_index_part(record_lines, first, stop) {
@@ -5717,30 +5711,7 @@ func build_site(settings, shared_posts) {
 
 	# Workers have finished. The index reads immutable fragments and
 	# writes its own file independently of listings and auxiliary outputs.
-	# Overlap ordered archive collection with listings and public indexing.
-	extra_tasks := []
-	extra_parts := []
 	concurrent := phase == "finalize" && shards > 1 && len(posts_sorted) >= 256
-	if archives || full_text {
-		context := {"archives": archives, "full": full_text, "base": public_base, "site": site_url,
-			"root": posts_root, "defaults": defaults, "bodies": shared_posts}
-		if concurrent {
-			# Leave room for four listing tasks, the index and its four decoders.
-			lanes := shards
-			if lanes > 4 { lanes = 4 }
-			width := (len(posts_sorted) + lanes - 1) / lanes
-			first := 0
-			loop {
-				if first >= len(posts_sorted) { break }
-				stop := first + width
-				if stop > len(posts_sorted) { stop = len(posts_sorted) }
-				extra_tasks = push(extra_tasks, collect_archive_range(context, posts_sorted, first, stop))
-				first = stop
-			}
-		} else {
-			extra_parts = push(extra_parts, archive_range(context, posts_sorted, 0, len(posts_sorted)))
-		}
-	}
 	index_task := null
 	if settings["webmcp"] {
 		webmcp_record_paths := [webmcp_records_tmp]
@@ -5762,7 +5733,7 @@ func build_site(settings, shared_posts) {
 	}
 
 	# The feed reads only the first twenty sorted records. One task fits
-	# alongside four archive, four listing and five index tasks.
+	# alongside four listing and five index tasks.
 	feed_task := null
 	newest_rfc822 := ""
 	if !settings["no_aux"] && len(site_url) > 0 && newest_iso != "" {
@@ -5780,15 +5751,17 @@ func build_site(settings, shared_posts) {
 		}
 	}
 
-	# Reuse decoded listing records for the public Markdown directory.
+	# Decode each sorted row once for cards, Markdown links, the full-text
+	# corpus and archive buckets. Page ranges keep those streams in order.
+	extra_parts := []
 	collect_links := !settings["no_aux"] && settings["llms"] == "public" && len(site_url) > 0
 	post_links := []
-	if !settings["no_index"] {
+	if !settings["no_index"] || collect_links || archives || full_text {
 		featured_posts_cards := ""
 		featured_posts_limit := 4
 		featured_idx := 0
 		loop {
-			if featured_idx >= total_posts || featured_idx >= featured_posts_limit {
+			if settings["no_index"] || featured_idx >= total_posts || featured_idx >= featured_posts_limit {
 				break
 			}
 			featured_post := parse_post_record(posts_sorted[featured_idx])
@@ -5797,6 +5770,8 @@ func build_site(settings, shared_posts) {
 		}
 
 		listing_context := {
+			"archives": archives, "full": full_text, "base": public_base,
+			"root": posts_root, "defaults": defaults, "bodies": shared_posts,
 			"settings": settings,
 			"site_url": site_url,
 			"output_dir": output_dir,
@@ -5841,7 +5816,8 @@ func build_site(settings, shared_posts) {
 				task := ranges[range_idx]
 				fragment = await task
 			}
-			if want_sitemap { append_file(sitemap_tmp, fragment["urls"]) }
+			if want_sitemap && !settings["no_index"] { append_file(sitemap_tmp, fragment["urls"]) }
+			if archives || full_text { extra_parts = push(extra_parts, fragment["extras"]) }
 			if collect_links { post_links = push(post_links, fragment["links"]) }
 			range_idx := range_idx + 1
 			if range_idx >= len(ranges) { break }
@@ -5851,10 +5827,6 @@ func build_site(settings, shared_posts) {
 	if archives || full_text {
 		archive_map := ""
 		if want_sitemap { archive_map = sitemap_tmp }
-		for extra in extra_tasks {
-			part := await extra
-			extra_parts = push(extra_parts, part)
-		}
 		publish_post_extras(settings, extra_parts, full_path, archive_map, concurrent)
 	}
 	if !settings["no_aux"] {
@@ -5903,17 +5875,6 @@ func build_site(settings, shared_posts) {
 		if settings["llms"] == "public" && len(site_url) > 0 {
 			llms_path := path_join(output_dir, "llms.txt")
 			write_file(llms_path, "# " + settings["site_title"] + "\n\nThis site contains structured content formatted for LLM-friendly consumption.\n\n## Posts\n")
-			if settings["no_index"] {
-				llms_post_idx := 0
-				loop {
-					if llms_post_idx >= len(posts_sorted) {
-						break
-					}
-					post := parse_post_record(posts_sorted[llms_post_idx])
-					post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
-					llms_post_idx := llms_post_idx + 1
-				}
-			}
 			append_file(llms_path, join(post_links, ""))
 			append_file(llms_path, "\n## Pages\n")
 			built_page_idx := 0
