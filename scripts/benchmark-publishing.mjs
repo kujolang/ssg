@@ -17,6 +17,8 @@ const compareArchives = process.env.COMPARE_ARCHIVES === '1'
 const mode = process.env.PUBLISHING_MODE || 'standard'
 assert(['standard', 'archives', 'full'].includes(mode))
 const idleOnly = process.env.IDLE_ONLY === '1'
+const retries = Number(process.env.IDLE_RETRIES ?? 0)
+assert(Number.isSafeInteger(retries) && retries >= 0 && (idleOnly || retries === 0))
 const previous = process.env.KUJO_PREVIOUS
 const previousBin = process.env.KUJO_PREVIOUS_BIN
 const compareBytes = process.env.COMPARE_BYTES === '1'
@@ -92,7 +94,7 @@ async function waitForIdle() {
     if (consecutive >= 3) return idle
     sample = current
   }
-  throw Error('No three consecutive seconds at 90% CPU idle. No timed build started.')
+  throw Error('No three consecutive seconds at 90% CPU idle. Next build did not start.')
 }
 
 function source(i) {
@@ -179,7 +181,9 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
   assert(Number.isInteger(n) && n >= 50 && n <= 10000 && Number.isInteger(trials) && trials > 0)
   const dirs = [prepare(n, false), prepare(n, true)]
   let reference
-  for (let trial = firstTrial; trial < firstTrial + trials; trial++) {
+  let attempt = 1
+  for (let trial = firstTrial; trial < firstTrial + trials; ) {
+    let quietRound = true
     const engines = trial % 2 ? ['Kujo', 'Hugo'] : ['Hugo', 'Kujo']
     // Alternate the pair and balance the baseline before and after it.
     if (baseline) {
@@ -233,7 +237,9 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
       const start = performance.now()
       const log = execFileSync(cmd, args, { cwd, env, encoding: 'utf8' })
       const ms = Math.round(performance.now() - start)
-      const otherCPU = idleOnly ? utilization(cpu, cpuSample()).other : undefined
+      const after = idleOnly ? cpuSample() : undefined
+      const otherCPU = idleOnly ? utilization(cpu, after).other : undefined
+      if (idleOnly && otherCPU > 10) quietRound = false
       const files = verify(out, n, h, archives)
       let digest
       if (compareBytes && (engine === 'Kujo' || engine === 'Previous')) {
@@ -241,7 +247,8 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
         for (const path of fs.readdirSync(out, { recursive: true }).sort()) {
           const file = join(out, path)
           if (!fs.statSync(file).isFile()) continue
-          hash.update(JSON.stringify([path, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]))
+          const fileHash = createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+          hash.update(JSON.stringify([path, fileHash]))
         }
         if (full) hash.update(fs.readFileSync(join(cwd, 'AGENTS.md')))
         digest = hash.digest('hex')
@@ -268,6 +275,8 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
           intervals,
           mode,
           idleBefore,
+          attempt: idleOnly ? attempt : undefined,
+          childTicks: idleOnly ? after.children - cpu.children : undefined,
           otherCPU,
           quiet: idleOnly ? otherCPU <= 10 : undefined,
           engine,
@@ -276,6 +285,15 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
         }),
       )
     }
+    // Keep every observation. Repeat the entire round in the same order,
+    // never a single slow engine, and never select a run based on timing.
+    if (!quietRound && attempt <= retries) {
+      attempt++
+      continue
+    }
+    if (!quietRound && retries) throw Error('Idle retry limit reached for trial ' + trial)
+    trial++
+    attempt = 1
   }
 }
 
