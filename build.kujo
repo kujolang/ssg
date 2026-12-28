@@ -1476,34 +1476,47 @@ func decode_index_part(record_lines, first, stop) {
 			break
 		}
 		fields := split(record_lines[record_idx], "\t")
-		if len(fields) != 4 {
+		if len(fields) != 5 {
 			print("Error: Invalid WebMCP public record fragment")
 			exit(1)
 		}
-		record := null
-		try {
-			record = parse_json(fields[3])
-		} except err {
-			print("Error: Invalid WebMCP public record JSON")
-			exit(1)
+		record_type := fields[0]
+		record_url := fields[1]
+		record_id := fields[2]
+		item := fields[3]
+		names := []
+		if fields[4] == "" {
+			# Disk input is never trusted, even during an in-process build.
+			record := null
+			try {
+				record = parse_json(item)
+			} except err {
+				print("Error: Invalid WebMCP public record JSON")
+				exit(1)
+			}
+			if is_dict(record) == false || has_key(record, "id") == 0 || has_key(record, "url") == 0 || has_key(record, "type") == 0 {
+				print("Error: Invalid WebMCP public record shape")
+				exit(1)
+			}
+			record_id = trim(to_string(record["id"]))
+			record_url = trim(to_string(record["url"]))
+			record_type = trim(to_string(record["type"]))
+			item = to_json(record)
+			if has_key(record, "taxonomies") && is_dict(record["taxonomies"]) {
+				names = keys(record["taxonomies"])
+			}
+		} else if fields[4] != "+" {
+			names = split(fields[4], ",")
 		}
-		if is_dict(record) == false || has_key(record, "id") == false || has_key(record, "url") == false || has_key(record, "type") == false {
-			print("Error: Invalid WebMCP public record shape")
-			exit(1)
-		}
-		record_id := trim(to_string(record["id"]))
-		record_url := trim(to_string(record["url"]))
-		record_type := trim(to_string(record["type"]))
 		if len(record_id) == 0 || len(record_url) == 0 || starts_with(record_url, "/") == false || contains(record_url, "..") {
 			print("Error: Unsafe WebMCP public record URL or ID: " + record_id)
 			exit(1)
 		}
 		record_ids = push(record_ids, record_id)
 		record_urls = push(record_urls, record_url)
-		public_items = push(public_items, record)
+		public_items = push(public_items, item)
 		if len(public_items) == 256 || record_idx + 1 == stop {
-			block := to_json(public_items)
-			blocks = push(blocks, substring(block, 1, len(block) - 1))
+			blocks = push(blocks, join(public_items, ","))
 			public_items = []
 		}
 		if has_key(content_type_counts, record_type) {
@@ -1511,34 +1524,28 @@ func decode_index_part(record_lines, first, stop) {
 		} else {
 			content_type_counts[record_type] = 1
 		}
-		type_taxonomies := {}
-		if has_key(content_type_taxonomies, record_type) {
-			type_taxonomies = content_type_taxonomies[record_type]
+		if has_key(content_type_taxonomies, record_type) == 0 {
+			content_type_taxonomies[record_type] = {}
 		}
-		if has_key(record, "taxonomies") && is_dict(record["taxonomies"]) {
-			taxonomy_names := keys(record["taxonomies"])
-			taxonomy_idx := 0
-			loop {
-				if taxonomy_idx >= len(taxonomy_names) {
-					break
-				}
-				type_taxonomies[taxonomy_names[taxonomy_idx]] = true
-				taxonomy_idx := taxonomy_idx + 1
+		type_taxonomies := content_type_taxonomies[record_type]
+		for name in names {
+			if has_key(type_taxonomies, name) == 0 {
+				type_taxonomies[name] = true
+				content_type_taxonomies[record_type] = type_taxonomies
 			}
 		}
-		content_type_taxonomies[record_type] = type_taxonomies
 		record_idx := record_idx + 1
 	}
 	return {"ids": record_ids, "urls": record_urls, "items": blocks, "counts": content_type_counts, "taxonomies": content_type_taxonomies}
 }
 
-async func publish_index(settings, pages_data, custom_collections, record_paths) {
-	write_public_site_index(settings, pages_data, custom_collections, record_paths)
+async func publish_index(settings, pages_data, custom_collections, record_paths, memory_chunks) {
+	write_public_site_index(settings, pages_data, custom_collections, record_paths, memory_chunks)
 	return true
 }
 
-func write_public_site_index(settings, pages_data, custom_collections, record_paths) {
-	chunks := []
+func write_public_site_index(settings, pages_data, custom_collections, record_paths, memory_chunks) {
+	chunks := memory_chunks
 	path_idx := 0
 	loop {
 		if path_idx >= len(record_paths) {
@@ -1551,7 +1558,9 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		}
 		chunk := trim(read_file(record_path))
 		if len(chunk) > 0 {
-			chunks = push(chunks, chunk)
+			# Always append an empty fifth field to every disk row before
+			# merging. A forged extra field fails the width check above.
+			chunks = push(chunks, replace(chunk, "\n", "\t\n") + "\t")
 		}
 	}
 
@@ -4924,6 +4933,22 @@ func build_site(settings, shared_posts) {
 	post_sitemap := []
 	post_records := []
 	post_public := []
+	# Keep canonical post JSON within the VM up to 16 MiB across workers.
+	# Manual phases and overflow retain the four-field disk format.
+	memory_chunks := []
+	index_budget := 0
+	if settings["webmcp"] && phase == "posts" && shared_posts != null {
+		# Slugs are sanitized. Reject separators in the other URL components
+		# before assembling newline-delimited, VM-only rows.
+		if regex_match(public_base + post_prefix, "[\\t\\r\\n]") {
+			publishing_error("Invalid WebMCP public record fragment")
+		}
+		index_budget = 16777216 / shards
+	}
+	if phase == "finalize" && shared_posts != null {
+		memory_chunks = shared_posts["index"]
+		shared_posts = shared_posts["bodies"]
+	}
 	# A bounded worker-local cache for recurring taxonomy combinations.
 	article_terms := {}
 	article_terms_count := 0
@@ -5297,7 +5322,21 @@ func build_site(settings, shared_posts) {
 				updated_iso,
 				public_base
 			)
-			post_public = push(post_public, public_record_line(public_post))
+			line := public_record_line(public_post)
+			if index_budget > 0 {
+				# Taxonomy names are clean_slug values, so commas are unambiguous.
+				labels := join(keys(projected), ",")
+				if labels == "" { labels = "+" }
+				row := line + "\t" + labels
+				index_budget = index_budget - byte_length(row) - 1
+				if index_budget >= 0 {
+					memory_chunks = push(memory_chunks, row)
+				} else {
+					post_public = push(post_public, line)
+				}
+			} else {
+				post_public = push(post_public, line)
+			}
 		}
 		post_count := post_count + 1
 		if post_count % 256 == 0 {
@@ -5322,7 +5361,7 @@ func build_site(settings, shared_posts) {
 			"Posts phase complete (shard " + to_string(shard) + " of " + to_string(shards) + ")",
 			"  Posts rendered: " + to_string(post_count)
 		])
-		return documents
+		return {"bodies": documents, "index": join(memory_chunks, "\n")}
 	}
 
 	# Materialize and order the post index in a few native, near-linear calls.
@@ -5686,9 +5725,9 @@ func build_site(settings, shared_posts) {
 			}
 		}
 		if phase == "finalize" && !settings["no_index"] {
-			index_task = publish_index(settings, pages_data, custom_collections, webmcp_record_paths)
+			index_task = publish_index(settings, pages_data, custom_collections, webmcp_record_paths, memory_chunks)
 		} else {
-			write_public_site_index(settings, pages_data, custom_collections, webmcp_record_paths)
+			write_public_site_index(settings, pages_data, custom_collections, webmcp_record_paths, memory_chunks)
 		}
 	}
 
@@ -5969,6 +6008,7 @@ func build_parallel(settings) {
 	if workers > 16 { workers = 16 }
 	print("[2/3] rendering posts: " + label + " shards, " + to_string(workers) + " at a time")
 	bodies := []
+	index_chunks := []
 	i := 0
 	loop {
 		if i >= count { break }
@@ -5981,13 +6021,14 @@ func build_parallel(settings) {
 		}
 		for task in tasks {
 			done := await task
-			if type(done) != "array" { exit(1) }
-			bodies = push(bodies, done)
+			if !is_dict(done) { exit(1) }
+			bodies = push(bodies, done["bodies"])
+			if done["index"] != "" { index_chunks = push(index_chunks, done["index"]) }
 		}
 	}
 	rendered := performance_now()
 	print("[3/3] finalize")
-	build_site({...settings, "phase": "finalize"}, bodies)
+	build_site({...settings, "phase": "finalize"}, {"bodies": bodies, "index": index_chunks})
 	finished := performance_now()
 	print("  phases: setup=" + elapsed_seconds(start, ready) + "s  render=" + elapsed_seconds(ready, rendered) + "s  finalize=" + elapsed_seconds(rendered, finished) + "s")
 	print("Parallel build complete in " + elapsed_seconds(start, finished) + "s (" + label + " shards, " + to_string(workers) + " concurrency)")

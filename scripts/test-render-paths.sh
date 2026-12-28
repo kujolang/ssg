@@ -115,6 +115,25 @@ assert_file_contains listed/llms.txt '[One, two %2C](https://example.org/blog/en
 assert_file_contains listed/feed/index.xml 'twenty-nine thirty...'
 assert_file_contains listed/.well-known/kujo-site-index.json '"alpha,beta"'
 
+# Disk rows cannot claim the VM-only field to bypass JSON validation.
+for problem in fragment JSON shape unsafe; do
+	run_expect_success "${build[@]}" --phase setup
+	run_expect_success "${build[@]}" --phase posts
+	case "$problem" in
+		fragment) payload=$'invalid\ttags' ;;
+		JSON) payload='invalid' ;;
+		shape) payload='{"url":"/test/","type":"posts"}' ;;
+		unsafe) payload='{"url":"/../","id":"posts:test","type":"posts"}' ;;
+	esac
+	printf 'posts\t/test/\tposts:test\t%s\n' "$payload" >> output/.kujo-webmcp-records-0.tmp
+	run_expect_failure "${build[@]}" --phase finalize
+	if [[ "$problem" == unsafe ]]; then
+		assert_output_contains 'Unsafe WebMCP public record URL or ID'
+	else
+		assert_output_contains "Invalid WebMCP public record $problem"
+	fi
+done
+
 # Finalization must reject repeated IDs and URLs in valid record fragments.
 for field in ID URL; do
 	run_expect_success "${build[@]}" --phase setup

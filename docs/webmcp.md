@@ -69,6 +69,14 @@ uses route-relative URLs for nested pages and subpath deployments, and is not
 inserted on `404.html`. It is compatible with `script-src 'self'` and
 `connect-src 'self'`.
 
+During in-process parallel builds, post workers share up to 16 MiB of
+serialized public index rows across all shards. The finalizer reuses that JSON
+and merges taxonomy names in sorted record order. Overflow, manual phases,
+pages and custom collections use the existing on-disk fragments. The finalizer
+always parses and validates those fragments and checks IDs and URLs across
+both sources before publishing the index. The limit covers retained rows
+only. Sorting and final output assembly use additional memory.
+
 ## Four tools
 
 Every tool uses fixed generator-owned descriptions, strict root schemas with
