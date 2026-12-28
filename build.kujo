@@ -927,31 +927,17 @@ func parse_frontmatter(content, source_file, defaults, schema) {
 	fields := {}
 	body := trim(content)
 
-	# Only complete delimiter lines delimit frontmatter. This preserves literal
-	# `---` text in quoted YAML values and in the Markdown body.
-	lines := split(content, "\n")
-	if len(lines) > 0 && trim(lines[0]) == "---" {
-		closing_line := 0
-		has_closing_delimiter := false
-		idx := 1
-		loop {
-			if idx >= len(lines) {
-				break
-			}
-			if trim(lines[idx]) == "---" {
-				closing_line = idx
-				has_closing_delimiter = true
-				break
-			}
-			idx := idx + 1
-		}
-
-		if !has_closing_delimiter {
+	# Match complete delimiter lines in the native regex engine. Slice at
+	# the first closing line so later Markdown rules remain byte-identical.
+	if starts_with(body, "---") && regex_match(content, "\\A[^\\S\\n]*---[^\\S\\n]*(\\n|$)") {
+		headers := regex_find_all(content, "(?ms)\\A[^\\S\\n]*---[^\\S\\n]*\\n.*?^[^\\S\\n]*---[^\\S\\n]*$")
+		if len(headers) == 0 {
 			if schema != null { publishing_error("Invalid frontmatter in " + source_file) }
 			print("Warning: Unclosed frontmatter delimiter in " + source_file + " (line 1).")
 		} else {
-			frontmatter_text := trim(join(slice(lines, 1, closing_line), "\n"))
-			body := trim(join(slice(lines, closing_line + 1, len(lines)), "\n"))
+			header := trim(headers[0])
+			frontmatter_text := trim(substring(header, 3, len(header) - 3))
+			body = trim(substring(content, len(headers[0]), len(content)))
 			if len(frontmatter_text) > 0 {
 				try {
 					parsed := parse_yaml(frontmatter_text)
@@ -1489,8 +1475,9 @@ async func read_index_part(record_lines, first, stop) {
 func decode_index_part(record_lines, first, stop) {
 	record_ids := []
 	record_urls := []
-	# A dedicated local avoids shadowing the items builtin during appends.
+	# Retain only canonical JSON blocks once each record has been checked.
 	public_items := []
+	blocks := []
 	content_type_counts := {}
 	content_type_taxonomies := {}
 	record_idx := first
@@ -1524,6 +1511,11 @@ func decode_index_part(record_lines, first, stop) {
 		record_ids = push(record_ids, record_id)
 		record_urls = push(record_urls, record_url)
 		public_items = push(public_items, record)
+		if len(public_items) == 256 || record_idx + 1 == stop {
+			block := to_json(public_items)
+			blocks = push(blocks, substring(block, 1, len(block) - 1))
+			public_items = []
+		}
 		if has_key(content_type_counts, record_type) {
 			content_type_counts[record_type] = content_type_counts[record_type] + 1
 		} else {
@@ -1547,7 +1539,7 @@ func decode_index_part(record_lines, first, stop) {
 		content_type_taxonomies[record_type] = type_taxonomies
 		record_idx := record_idx + 1
 	}
-	return {"ids": record_ids, "urls": record_urls, "items": public_items, "counts": content_type_counts, "taxonomies": content_type_taxonomies}
+	return {"ids": record_ids, "urls": record_urls, "items": blocks, "counts": content_type_counts, "taxonomies": content_type_taxonomies}
 }
 
 async func publish_index(settings, pages_data, custom_collections, record_paths) {
@@ -1685,12 +1677,23 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		},
 		"navigation": public_navigation(settings, pages_data, custom_collections, content_type_counts),
 		"content_types": content_types,
-		"items": public_items
+		"items": []
 	}
 
 	well_known_dir := path_join(settings["output"], ".well-known")
 	ensure_dir(well_known_dir)
-	write_file(path_join(well_known_dir, "kujo-site-index.json"), to_json(index_document) + "\n")
+	# Splice at the unique top-level array, preserving the JSON encoder's
+	# key order. All records and cross-range keys have passed validation.
+	frame := split(to_json(index_document), "\"items\":[]")
+	if len(frame) != 2 { publishing_error("Unexpected WebMCP index encoding") }
+	index_path := path_join(well_known_dir, "kujo-site-index.json")
+	write_file(index_path, frame[0] + "\"items\":[")
+	separator := ""
+	for block in public_items {
+		append_file(index_path, separator + block)
+		separator = ","
+	}
+	append_file(index_path, "]" + frame[1] + "\n")
 }
 
 func load_lookup(path) {
@@ -3758,10 +3761,7 @@ func post_sort_prefix(sort_by, date_sort_key, title, author, order) {
 # changefreq/priority + lastmod for a single sitemap entry. Emitted incrementally
 # as a string instead of accumulating a routes array.
 func sitemap_url_entry(site_url, route, lastmod_iso, blog_prefix) {
-	url := site_url + "/"
-	if len(route) > 0 {
-		url = site_url + "/" + route
-	}
+	url := site_url + "/" + route
 
 	changefreq := "monthly"
 	priority := "0.7"
@@ -4410,6 +4410,42 @@ func copy_assets(settings) {
 	}
 }
 
+async func publish_feed(title, site_url, output_dir, newest, posts) {
+	return write_feed(title, site_url, output_dir, newest, posts)
+}
+
+func write_feed(site_title, site_url, output_dir, newest_rfc822, posts_sorted) {
+	rss_items := []
+	rss_limit := 20
+	rss_count := 0
+	rss_post_idx := 0
+	loop {
+		if rss_post_idx >= len(posts_sorted) || rss_count >= rss_limit {
+			break
+		}
+
+		post := parse_post_record(posts_sorted[rss_post_idx])
+		rss_post_idx := rss_post_idx + 1
+		post_url := xml_escape(site_url + "/" + post["route"])
+		rss_description := trim(regex_replace(regex_replace(to_string(post["excerpt"]), "<[^>]+>", " "), "\\s+", " "))
+		pub_date_tag := ""
+		post_rfc822 := trim(to_string(post["date_rfc822"]))
+		if len(post_rfc822) > 0 {
+			pub_date_tag = "<pubDate>" + post_rfc822 + "</pubDate>"
+		}
+		rss_items = push(rss_items, "<item><title>" + xml_escape(post["title"]) + "</title><link>" + post_url + "</link><guid isPermaLink=\"true\">" + post_url + "</guid>" + pub_date_tag + "<description>" + xml_escape(rss_description) + "</description></item>")
+		rss_count := rss_count + 1
+	}
+	last_build_tag := ""
+	if len(newest_rfc822) > 0 {
+		last_build_tag = "<lastBuildDate>" + newest_rfc822 + "</lastBuildDate>"
+	}
+	rss_xml := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel><title>" + xml_escape(site_title) + "</title><link>" + xml_escape(site_url) + "</link><description>Latest posts from " + xml_escape(site_title) + "</description>" + last_build_tag + join(rss_items, "") + "</channel></rss>\n"
+	ensure_dir(path_join(output_dir, "feed"))
+	write_file(path_join(output_dir, "feed/index.xml"), rss_xml)
+	return true
+}
+
 func build_site(settings, shared_posts) {
 	defaults := frontmatter_defaults()
 	schemas := content_schemas(settings["content_schema"])
@@ -4875,13 +4911,15 @@ func build_site(settings, shared_posts) {
 			}
 		)
 		write_route_page(output_dir, page_data["route"], page_html, make_aliases)
+		public_page := settings["webmcp"] && !page_data["draft"]
+		if want_sitemap || public_page {
+			page_published := parse_post_date(page_data["date"])
+		}
 		if want_sitemap {
-			page_lastmod := parse_post_date(page_data["date"])
-			append_file(sitemap_tmp, sitemap_url_entry(site_url, page_data["route"], page_lastmod["iso"], blog_prefix))
+			append_file(sitemap_tmp, sitemap_url_entry(site_url, page_data["route"], page_published["iso"], blog_prefix))
 		}
 		built_pages = push(built_pages, page_data)
-		if settings["webmcp"] && !page_data["draft"] {
-			page_published := parse_post_date(page_data["date"])
+		if public_page {
 			page_updated := parse_post_date(page_data["last_updated"])
 			page_record := public_content_record(
 				"pages",
@@ -4918,6 +4956,10 @@ func build_site(settings, shared_posts) {
 	# path to the adapter and site index, even with a custom blog prefix.
 	post_script := ""
 	if do_posts && settings["webmcp"] { post_script = webmcp_script(settings, post_prefix + "post/") }
+	previous_date := null
+	previous_parsed := null
+	watch_digest := ""
+	if incremental { watch_digest = env("KUJO_SSG_WATCH_CHILD") }
 	post_file_idx := shard
 	loop {
 		if post_file_idx >= len(post_files) || !do_posts {
@@ -5004,7 +5046,11 @@ func build_site(settings, shared_posts) {
 		}
 
 		post_date_raw := trim(to_string(meta["date"]))
-		post_date := parse_post_date(post_date_raw)
+		if post_date_raw != previous_date {
+			previous_date = post_date_raw
+			previous_parsed = parse_post_date(post_date_raw)
+		}
+		post_date := previous_parsed
 		post_date_display := post_date_raw
 		if post_date["valid"] {
 			post_date_display = post_date["display"]
@@ -5021,16 +5067,21 @@ func build_site(settings, shared_posts) {
 		excerpt := ""
 		cache_hit := false
 		if incremental {
-			cache_key := sha256(env("KUJO_SSG_WATCH_CHILD") + source)
+			cache_key := sha256(watch_digest + source)
 			cache_file := sha256(post_file) + ".json"
 			cache_path := path_join(".kujo-ssg-cache", cache_file)
 			if path_exists(cache_path) && !path_is_symlink(cache_path) {
-				cached := parse_json(read_file(cache_path))
-				if cached["key"] == cache_key {
-					post_html = cached["html"]
-					excerpt = cached["excerpt"]
-					cache_hit = true
-					reused = reused + 1
+				try {
+					cached := parse_json(read_file(cache_path))
+					if cached["key"] == cache_key && type(cached["html"]) == "string" && type(cached["excerpt"]) == "string" {
+						post_html = cached["html"]
+						excerpt = cached["excerpt"]
+						cache_hit = true
+						reused = reused + 1
+					}
+				} except err {
+					# A malformed private cache entry is a miss.
+					cache_hit = false
 				}
 			}
 		}
@@ -5177,10 +5228,13 @@ func build_site(settings, shared_posts) {
 
 		if (settings["webmcp"] || archives) && !post_is_draft {
 			public_groups := {}
+			projection_key := ""
 			# With no lookups or inline groups the normalized terms are
 			# already available. public_taxonomies handles deduplication.
 			if len(tax_lookup_keys) == 0 && len(keys(meta["taxonomies"])) == 0 && len(trim(to_string(meta["category"]))) == 0 {
 				public_groups = {"categories": categories, "tags": tags}
+				# Array keys cannot collide with serialized group objects.
+				projection_key = terms_key
 			} else {
 				public_groups = resolve_taxonomy_groups(meta, "posts", taxonomy_lookups)
 			}
@@ -5222,9 +5276,13 @@ func build_site(settings, shared_posts) {
 		if settings["webmcp"] && !post_is_draft {
 			updated_iso := ""
 			if len(trim(to_string(meta["last_updated"]))) > 0 {
-				updated_iso = parse_post_date(meta["last_updated"])["iso"]
+				if meta["last_updated"] == post_date_raw {
+					updated_iso = post_date["iso"]
+				} else {
+					updated_iso = parse_post_date(meta["last_updated"])["iso"]
+				}
 			}
-			projection_key := to_json(public_groups)
+			if len(projection_key) == 0 { projection_key = to_json(public_groups) }
 			projected := {}
 			if has_key(post_projections, projection_key) {
 				projected = post_projections[projection_key]
@@ -5644,6 +5702,12 @@ func build_site(settings, shared_posts) {
 		}
 	}
 
+	# The feed reads only the first twenty sorted records. One task fits
+	# alongside four archive, four listing and five index tasks.
+	feed_task := null
+	if concurrent && !settings["no_aux"] && len(site_url) > 0 {
+		feed_task = publish_feed(settings["site_title"], site_url, output_dir, newest_rfc822, slice(posts_sorted, 0, 20))
+	}
 	total_posts := post_count
 	total_pages := 1
 	if total_posts > 0 {
@@ -5732,40 +5796,19 @@ func build_site(settings, shared_posts) {
 	}
 	if !settings["no_aux"] {
 		if len(site_url) > 0 {
-			rss_items := ""
-			rss_limit := 20
-			rss_count := 0
-			rss_post_idx := 0
-			loop {
-				if rss_post_idx >= len(posts_sorted) || rss_count >= rss_limit {
-					break
-				}
-
-				post := parse_post_record(posts_sorted[rss_post_idx])
-				rss_post_idx := rss_post_idx + 1
-				post_url := site_url + "/" + post["route"]
-				rss_description := trim(regex_replace(regex_replace(to_string(post["excerpt"]), "<[^>]+>", " "), "\\s+", " "))
-				pub_date_tag := ""
-				post_rfc822 := trim(to_string(post["date_rfc822"]))
-				if len(post_rfc822) > 0 {
-					pub_date_tag = "<pubDate>" + post_rfc822 + "</pubDate>"
-				}
-				rss_items := rss_items + "<item><title>" + xml_escape(post["title"]) + "</title><link>" + xml_escape(post_url) + "</link><guid isPermaLink=\"true\">" + xml_escape(post_url) + "</guid>" + pub_date_tag + "<description>" + xml_escape(rss_description) + "</description></item>"
-				rss_count := rss_count + 1
+			if feed_task != null {
+				feed_done := await feed_task
+				if feed_done != true { publishing_error("Feed generation failed") }
+			} else {
+				write_feed(settings["site_title"], site_url, output_dir, newest_rfc822, posts_sorted)
 			}
-			last_build_tag := ""
-			if len(newest_rfc822) > 0 {
-				last_build_tag = "<lastBuildDate>" + newest_rfc822 + "</lastBuildDate>"
-			}
-			rss_xml := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel><title>" + xml_escape(settings["site_title"]) + "</title><link>" + xml_escape(site_url) + "</link><description>Latest posts from " + xml_escape(settings["site_title"]) + "</description>" + last_build_tag + rss_items + "</channel></rss>\n"
-			ensure_dir(path_join(output_dir, "feed"))
-			write_file(path_join(output_dir, "feed/index.xml"), rss_xml)
 
 			# Sitemap entries were streamed to a temp file during rendering. In
 			# finalize mode, also merge each posts shard's sitemap temp file.
-			sitemap_inner := ""
+			sitemap_path := path_join(output_dir, "sitemap.xml")
+			write_file(sitemap_path, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd\">\n")
 			if path_exists(sitemap_tmp) {
-				sitemap_inner = read_file(sitemap_tmp)
+				append_file(sitemap_path, read_file(sitemap_tmp))
 			}
 			if phase == "finalize" {
 				sm_shard_idx := 0
@@ -5776,13 +5819,12 @@ func build_site(settings, shared_posts) {
 					shard_sitemap := path_join(output_dir, ".kujo-sitemap-posts-" + to_string(sm_shard_idx) + ".tmp")
 					sm_shard_idx := sm_shard_idx + 1
 					if path_exists(shard_sitemap) {
-						sitemap_inner = sitemap_inner + read_file(shard_sitemap)
+						append_file(sitemap_path, read_file(shard_sitemap))
 						delete_file(shard_sitemap)
 					}
 				}
 			}
-			sitemap_xml := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd\">\n" + sitemap_inner + "</urlset>\n"
-			write_file(path_join(output_dir, "sitemap.xml"), sitemap_xml)
+			append_file(sitemap_path, "</urlset>\n")
 		} else {
 			print("Skipping RSS and sitemap (no --site-url configured)")
 		}

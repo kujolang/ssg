@@ -48,6 +48,14 @@ assert_output_contains '5 shards, 5 concurrent'
 assert_output_contains 'Posts generated: 3'
 diff -r serial parallel
 
+# UTF-8, padded CRLF delimiters, literal dashes and a body rule.
+printf ' ---\r\ntitle: "Café --- 世界"\r\n --- \r\nBefore\r\n---\r\nAfter\r\n' > content/posts/padded.md
+run_expect_success "${build[@]}" --phase parallel --shards 32 --output padded
+assert_file_contains padded/feed/index.xml 'Café --- 世界'
+assert_file_contains padded/blog/padded/index.html 'After'
+assert_file_contains padded/blog/padded/index.html '<p>---</p>'
+rm content/posts/padded.md
+
 # A rejected automatic task must stop the build before finalization.
 printf '\377\376' > content/posts/broken.md
 run_expect_failure "${parallel[@]}" auto auto --site-url https://example.org --output rejected
@@ -186,6 +194,10 @@ run_expect_success "${parallel[@]}" auto auto --site-url https://example.org "${
 assert_output_contains 'Parallel build complete'
 diff -qr -x sitemap.xml reference automatic
 diff <(grep '/tags/' reference/sitemap.xml) <(grep '/tags/' automatic/sitemap.xml)
+run_expect_success "${build[@]}" "${extras[@]}" --phase parallel --shards 17 --posts-per-page 25 --output waves
+assert_output_contains '17 shards, 16 concurrency'
+diff -qr -x sitemap.xml reference waves
+diff <(sort reference/sitemap.xml) <(sort waves/sitemap.xml)
 # Slug collisions in separate ranges must fail during the ordered merge.
 printf '%s\ntitle: First\ntags: ["One Two"]\n%s\nA\n' --- --- > content/posts/aaa.md
 printf '%s\ntitle: Last\ntags: ["One-Two"]\n%s\nB\n' --- --- > content/posts/zzz.md
