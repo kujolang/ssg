@@ -9,8 +9,16 @@ import { join, dirname } from 'node:path'
 const site = 'https://example.org'
 const root = fs.mkdtempSync(join(tmpdir(), 'publishing-'))
 const trials = Number(process.env.TRIALS ?? 3)
+const firstTrial = Number(process.env.FIRST_TRIAL ?? 1)
+assert(Number.isSafeInteger(firstTrial) && firstTrial >= 1)
 const baseline = process.env.KUJO_BASELINE
 const compareArchives = process.env.COMPARE_ARCHIVES === '1'
+const mode = process.env.PUBLISHING_MODE || 'standard'
+assert(['standard', 'archives', 'full'].includes(mode))
+const idleOnly = process.env.IDLE_ONLY === '1'
+const previous = process.env.KUJO_PREVIOUS
+assert(!compareArchives || mode === 'standard', 'COMPARE_ARCHIVES requires standard mode')
+assert(!idleOnly || process.platform === 'linux', 'IDLE_ONLY requires Linux CPU accounting')
 const sizes = process.argv.slice(2).map(Number)
 const pad = (i) => String(i).padStart(5, '0')
 const slug = (i) => 'article-' + pad(i)
@@ -37,6 +45,50 @@ const hugoArticle =
 const list = `<main>{{ range .Paginator.Pages }}<article><h2><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
 {{ .Summary }}{{ range .Params.tags }}<span>{{ . }}</span>{{ end }}</article>{{ end }}
 {{ template "_internal/pagination.html" . }}</main>`
+
+// Linux accounts for reaped children in /proc/self/stat. Both files count
+// CPU time in USER_HZ. Count I/O wait and steal as unavailable capacity.
+function cpuSample() {
+  const ticks = fs
+    .readFileSync('/proc/stat', 'utf8')
+    .split('\n', 1)[0]
+    .trim()
+    .split(/\s+/)
+    .slice(1, 9)
+    .map(Number)
+  const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').at(-1).split(' ')
+  return {
+    total: ticks.reduce((a, b) => a + b),
+    idle: ticks[3],
+    children: Number(stat[13]) + Number(stat[14]),
+  }
+}
+
+function utilization(a, b) {
+  const total = b.total - a.total
+  assert(total > 0)
+  const idle = (b.idle - a.idle) / total
+  const child = (b.children - a.children) / total
+  return {
+    idle: +(idle * 100).toFixed(2),
+    other: +(Math.max(0, 1 - idle - child) * 100).toFixed(2),
+  }
+}
+
+async function waitForIdle() {
+  const deadline = Date.now() + Number(process.env.IDLE_TIMEOUT_SECONDS || 300) * 1000
+  let consecutive = 0,
+    sample = cpuSample()
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const current = cpuSample()
+    const { idle } = utilization(sample, current)
+    consecutive = idle >= 90 ? consecutive + 1 : 0
+    if (consecutive >= 3) return idle
+    sample = current
+  }
+  throw Error('No three consecutive seconds at 90% CPU idle. No timed build started.')
+}
 
 function source(i) {
   return `---
@@ -95,6 +147,19 @@ limit = 20`,
     write('layouts/home.html', hugoLayout.replace('{{content}}', list))
     write('static/assets/site.css', css)
   } else {
+    if (mode === 'full')
+      write(
+        'schema.json',
+        JSON.stringify({
+          posts: {
+            required: ['title', 'date', 'categories', 'tags'],
+            properties: {
+              title: { type: 'string', minLength: 1 },
+              tags: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        }),
+      )
     write('templates/layout.html', layout)
     write('templates/post.html', article)
     write('assets/site.css', css)
@@ -108,7 +173,7 @@ console.error('Working directory', root)
 for (const n of sizes.length ? sizes : [1000, 10000]) {
   assert(Number.isInteger(n) && n >= 50 && n <= 10000 && Number.isInteger(trials) && trials > 0)
   const dirs = [prepare(n, false), prepare(n, true)]
-  for (let trial = 1; trial <= trials; trial++) {
+  for (let trial = firstTrial; trial < firstTrial + trials; trial++) {
     const engines = trial % 2 ? ['Kujo', 'Hugo'] : ['Hugo', 'Kujo']
     // Alternate the pair and balance the baseline before and after it.
     if (baseline) {
@@ -119,14 +184,24 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
       if (trial % 4 < 2) engines.push('Archives')
       else engines.unshift('Archives')
     }
+    if (previous) {
+      if (trial % 4 < 2) engines.push('Previous')
+      else engines.unshift('Previous')
+    }
     for (const engine of engines) {
+      const archives = engine === 'Archives' || (mode !== 'standard' && engine !== 'Before')
+      const full = mode === 'full' && engine !== 'Before'
       const h = engine === 'Hugo' ? 1 : 0
-      if (baseline && !h) {
-        fs.copyFileSync(engine === 'Before' ? baseline : 'build.kujo', join(dirs[0], 'build.kujo'))
+      if ((baseline || previous) && !h) {
+        fs.copyFileSync(
+          engine === 'Before' ? baseline : engine === 'Previous' ? previous : 'build.kujo',
+          join(dirs[0], 'build.kujo'),
+        )
       }
       const cwd = dirs[h]
       const out = join(cwd, h ? 'public' : 'output')
       fs.rmSync(out, { recursive: true, force: true })
+      if (full && !h) fs.rmSync(join(cwd, 'AGENTS.md'), { force: true })
       const [cmd, ...args] = h
         ? [process.env.HUGO_BIN || 'hugo', '--noBuildLock']
         : [
@@ -138,12 +213,28 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
             site,
             '--posts-per-page',
             '25',
-            ...(engine === 'Archives' ? ['--taxonomy-archives'] : []),
+            ...(archives ? ['--taxonomy-archives'] : []),
+            ...(full
+              ? ['--content-schema', 'schema.json', '--llms-full', '--generate-agents']
+              : []),
           ]
+      const idleBefore = idleOnly ? await waitForIdle() : undefined
+      const cpu = idleOnly ? cpuSample() : undefined
       const start = performance.now()
       const log = execFileSync(cmd, args, { cwd, encoding: 'utf8' })
       const ms = Math.round(performance.now() - start)
-      const files = verify(out, n, h, engine === 'Archives')
+      const otherCPU = idleOnly ? utilization(cpu, cpuSample()).other : undefined
+      const files = verify(out, n, h, archives)
+      if (full && !h) {
+        assert(fs.readFileSync(join(cwd, 'AGENTS.md'), 'utf8').includes('<!-- kujo-ssg:begin -->'))
+        assert(!fs.existsSync(join(out, 'AGENTS.md')))
+        const corpus = fs.readFileSync(join(out, 'llms-full.txt'), 'utf8')
+        assert.equal(corpus.match(/^## Morning observations$/gm)?.length, n)
+        assert.deepEqual(
+          [...corpus.matchAll(/^## Field note (\d+)$/gm)].map((m) => Number(m[1])),
+          Array.from({ length: n }, (_, i) => i + 1),
+        )
+      }
       const intervals = h ? undefined : outputIntervals(out, n)
       console.log(
         JSON.stringify({
@@ -151,6 +242,10 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
           trial,
           files,
           intervals,
+          mode,
+          idleBefore,
+          otherCPU,
+          quiet: idleOnly ? otherCPU <= 10 : undefined,
           engine,
           ms,
           phases: log.match(/phases:.*/)?.[0],
