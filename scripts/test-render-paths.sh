@@ -174,11 +174,21 @@ for ((i=258; i<=513; i++)); do
 	printf '%s\ntitle: Field %s\ntags: [topic-%s]\n%s\nBody\n' \
 		--- "$i" "$((i%3))" --- > "content/posts/post-$i.md"
 done
-run_expect_success "${build[@]}" --phase parallel --shards 4 --posts-per-page 25 --output shared
-run_expect_success "${build[@]}" --posts-per-page 25 --output reference
+# Compare the ordered parallel archive and corpus against serial rendering.
+extras=(--taxonomy-archives --llms-full)
+run_expect_success "${build[@]}" "${extras[@]}" --phase parallel --shards 4 --posts-per-page 25 --output shared
+run_expect_success "${build[@]}" "${extras[@]}" --posts-per-page 25 --output reference
+assert_path_exists shared/tags/common/page/11/index.html
+assert_file_contains shared/llms-full.txt '## Field 513'
 diff -qr -x sitemap.xml reference shared
 diff <(sort reference/sitemap.xml) <(sort shared/sitemap.xml)
-run_expect_success "${parallel[@]}" auto auto --site-url https://example.org --posts-per-page 25 --output automatic
+run_expect_success "${parallel[@]}" auto auto --site-url https://example.org "${extras[@]}" --posts-per-page 25 --output automatic
 assert_output_contains 'Parallel build complete'
 diff -qr -x sitemap.xml reference automatic
+diff <(grep '/tags/' reference/sitemap.xml) <(grep '/tags/' automatic/sitemap.xml)
+# Slug collisions in separate ranges must fail during the ordered merge.
+printf '%s\ntitle: First\ntags: ["One Two"]\n%s\nA\n' --- --- > content/posts/aaa.md
+printf '%s\ntitle: Last\ntags: ["One-Two"]\n%s\nB\n' --- --- > content/posts/zzz.md
+run_expect_failure "${build[@]}" --phase parallel --shards 2 --taxonomy-archives --output ambiguous
+assert_output_contains 'Ambiguous taxonomy slug tags/one-two/'
 echo 'Render path checks passed'

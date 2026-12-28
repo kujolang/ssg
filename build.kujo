@@ -733,7 +733,11 @@ func manage_agents() {
 func append_document(path, site, route, title, parsed) {
 	meta := parsed["meta"]
 	if meta["draft"] || meta["search_exclude"] { return null }
-	append_file(path, "\n## " + title + "\n\n" + route_absolute_url(site, route) + "\n\n" + parsed["body"] + "\n")
+	append_file(path, document_text(site, route, title, parsed["body"]))
+}
+
+func document_text(site, route, title, body) {
+	return "\n## " + title + "\n\n" + route_absolute_url(site, route) + "\n\n" + body + "\n"
 }
 
 func archive_link(base, route, label) {
@@ -748,7 +752,8 @@ func archive_page(settings, route, title, links, navigation, sitemap) {
 	label := html_escape(title)
 	html := "<!doctype html><html><head><meta charset=\"utf-8\"><title>" + label + "</title></head><body><main><h1>" + label + "</h1><ul>" + join(links, "\n") + "</ul>" + navigation + "</main></body></html>"
 	write_route_page(settings["output"], route, html, !settings["no_aliases"])
-	if len(sitemap) > 0 { append_file(sitemap, sitemap_url_entry(settings["site_url"], route, "", "")) }
+	if len(sitemap) > 0 { return sitemap_url_entry(settings["site_url"], route, "", "") }
+	return ""
 }
 
 func archive_route(prefix, page) {
@@ -756,61 +761,165 @@ func archive_route(prefix, page) {
 	return prefix + "page/" + to_string(page) + "/"
 }
 
-func publish_post_extras(settings, records, full_path, sitemap, defaults) {
-	base := site_base_path(settings["site_url"])
+# Decode contiguous portions of the sorted index. A worker owns its term
+# buckets and returns them in post order, regardless of task completion order.
+async func collect_archive_range(context, records, first, stop) {
+	return archive_range(context, records, first, stop)
+}
+
+func archive_range(context, records, first, stop) {
+	base := context["base"]
 	labels := {}
 	members := {}
 	directories := {}
-	for line in records {
-		post := parse_post_record(line)
-		if len(full_path) > 0 && has_key(post, "source") {
-			file := post["source"]
-			if !ends_with(file, ".md") || path_is_symlink(file) || !path_is_within_root(file, path_join(settings["content"], "posts")) {
-				publishing_error("Invalid full-text source")
+	documents := []
+	paths := {}
+	i := first
+	loop {
+		if i >= stop { break }
+		post := parse_post_record(records[i])
+		i = i + 1
+		if context["full"] {
+			if has_key(post, "doc") && context["bodies"] != null {
+				ref := post["doc"]
+				documents = push(documents, context["bodies"][ref[0]][ref[1]])
+			} else if has_key(post, "source") {
+				file := post["source"]
+				if !ends_with(file, ".md") || path_is_symlink(file) || !path_is_within_root(file, context["root"]) {
+					publishing_error("Invalid full-text source")
+				}
+				parsed := parse_frontmatter(read_file(file), file, context["defaults"], null)
+				if !parsed["meta"]["draft"] && !parsed["meta"]["search_exclude"] {
+					documents = push(documents, document_text(context["site"], post["route"], post["title"], parsed["body"]))
+				}
 			}
-			parsed := parse_frontmatter(read_file(file), file, defaults, null)
-			append_document(full_path, settings["site_url"], post["route"], post["title"], parsed)
 		}
-		if !settings["taxonomy_archives"] || has_key(post, "groups") == 0 { continue }
+		if !context["archives"] || has_key(post, "groups") == 0 { continue }
 		link := archive_link(base, post["route"], post["title"])
 		for name in keys(post["groups"]) {
 			prefix := clean_slug(name) + "/"
 			for term in merge_unique_strings([], post["groups"][name]) {
-				key := prefix + clean_slug(term) + "/"
-				if has_key(labels, key) == 0 {
+				id := prefix + term
+				if has_key(paths, id) == 0 {
+					key := prefix + clean_slug(term) + "/"
+					if has_key(labels, key) && labels[key] != term {
+						publishing_error("Ambiguous taxonomy slug " + key)
+					}
+					paths[id] = key
 					labels[key] = term
 					members[key] = []
 					directories[prefix] = name
-				} else if labels[key] != term {
-					publishing_error("Ambiguous taxonomy slug " + key)
 				}
-				members[key] = push(members[key], link)
+				bucket := paths[id]
+				members[bucket] = push(members[bucket], link)
 			}
 		}
 	}
+	return {"labels": labels, "members": members, "directories": directories, "docs": documents}
+}
+
+# Each term has a disjoint directory. Only the coordinator writes the sitemap.
+async func publish_terms(settings, base, terms, sitemap) {
+	return write_terms(settings, base, terms, sitemap)
+}
+
+func write_terms(settings, base, terms, sitemap) {
 	size := settings["posts_per_page"]
+	results := {}
+	for term in terms {
+		key := term["key"]
+		items := term["links"]
+		page := 1
+		offset := 0
+		urls := []
+		loop {
+			end := offset + size
+			if end > len(items) { end = len(items) }
+			nav := []
+			if page > 1 { nav = push(nav, archive_link(base, archive_route(key, page - 1), "Previous")) }
+			if end < len(items) { nav = push(nav, archive_link(base, archive_route(key, page + 1), "Next")) }
+			urls = push(urls, archive_page(settings, archive_route(key, page), term["label"], slice(items, offset, end), "<nav><ul>" + join(nav, "") + "</ul></nav>", sitemap))
+			if end == len(items) { break }
+			page = page + 1
+			offset = end
+		}
+		results[key] = join(urls, "")
+	}
+	return results
+}
+
+func publish_post_extras(settings, parts, full_path, sitemap, concurrent) {
+	base := site_base_path(settings["site_url"])
+	labels := {}
+	members := {}
+	directories := {}
+	for part in parts {
+		if len(full_path) > 0 {
+			batch := []
+			bytes := 0
+			for doc in part["docs"] {
+				if bytes + byte_length(doc) > 4194304 {
+					append_file(full_path, join(batch, ""))
+					batch = []
+					bytes = 0
+				}
+				bytes = bytes + byte_length(doc)
+				batch = push(batch, doc)
+			}
+			if bytes > 0 { append_file(full_path, join(batch, "")) }
+		}
+		for prefix in keys(part["directories"]) { directories[prefix] = part["directories"][prefix] }
+		for key in keys(part["labels"]) {
+			label := part["labels"][key]
+			if has_key(labels, key) == 0 {
+				labels[key] = label
+				members[key] = part["members"][key]
+			} else {
+				if labels[key] != label { publishing_error("Ambiguous taxonomy slug " + key) }
+				members[key] = [...members[key], ...part["members"][key]]
+			}
+		}
+	}
 	terms := sort(keys(labels))
+	if len(terms) == 0 { return null }
+	workers := 1
+	if concurrent && len(terms) > 1 {
+		workers = settings["shards"]
+		if workers > 4 { workers = 4 }
+		if workers > len(terms) { workers = len(terms) }
+	}
+	lanes := [[], [], [], []]
+	idx := 0
+	for key in terms {
+		lane := idx % workers
+		lanes[lane] = push(lanes[lane], {"key": key, "label": labels[key], "links": members[key]})
+		idx = idx + 1
+	}
+	urls := {}
+	if workers == 1 {
+		urls = write_terms(settings, base, lanes[0], sitemap)
+	} else {
+		tasks := []
+		idx = 0
+		loop {
+			if idx >= workers { break }
+			tasks = push(tasks, publish_terms(settings, base, lanes[idx], sitemap))
+			idx = idx + 1
+		}
+		for task in tasks {
+			block := await task
+			for key in keys(block) { urls[key] = block[key] }
+		}
+	}
 	for prefix in sort(keys(directories)) {
 		links := []
 		for key in terms {
 			if starts_with(key, prefix) == false { continue }
 			links = push(links, archive_link(base, key, labels[key]))
-			items := members[key]
-			page := 1
-			offset := 0
-			loop {
-				end := offset + size
-				if end > len(items) { end = len(items) }
-				nav := []
-				if page > 1 { nav = push(nav, archive_link(base, archive_route(key, page - 1), "Previous")) }
-				if end < len(items) { nav = push(nav, archive_link(base, archive_route(key, page + 1), "Next")) }
-				archive_page(settings, archive_route(key, page), labels[key], slice(items, offset, end), "<nav><ul>" + join(nav, "") + "</ul></nav>", sitemap)
-				if end == len(items) { break }
-				page = page + 1
-				offset = end
-			}
+			if len(sitemap) > 0 { append_file(sitemap, urls[key]) }
 		}
-		archive_page(settings, prefix, taxonomy_label(directories[prefix]), links, "", sitemap)
+		entry := archive_page(settings, prefix, taxonomy_label(directories[prefix]), links, "", sitemap)
+		if len(sitemap) > 0 { append_file(sitemap, entry) }
 	}
 }
 
@@ -2611,21 +2720,23 @@ func webmcp_runtime_source() {
 	], "\n")
 }
 
-func inject_webmcp_runtime(html, settings, route) {
-	if !settings["webmcp"] || index_of(html, "data-kujo-webmcp") >= 0 {
-		return html
-	}
+func webmcp_script(settings, route) {
 	runtime_file := "assets/js/kujo-webmcp.js"
 	if settings["minify"] {
 		runtime_file = "assets/js/kujo-webmcp.min.js"
 	}
 	prefix := route_prefix(route)
-	tag := "<script src=\"" + xml_escape(prefix + runtime_file) + "\" data-kujo-webmcp data-kujo-site-index=\"" + xml_escape(prefix + ".well-known/kujo-site-index.json") + "\" defer></script>"
-	body_end := index_of(to_lower(html), "</body>")
+	return "<script src=\"" + xml_escape(prefix + runtime_file) + "\" data-kujo-webmcp data-kujo-site-index=\"" + xml_escape(prefix + ".well-known/kujo-site-index.json") + "\" defer></script>"
+}
+
+func inject_webmcp_runtime(html, tag) {
+	if index_of(html, "data-kujo-webmcp") >= 0 { return html }
+	lower := to_lower(html)
+	body_end := index_of(lower, "</body>")
 	if body_end >= 0 {
 		return substring(html, 0, body_end) + tag + substring(html, body_end, len(html))
 	}
-	html_end := index_of(to_lower(html), "</html>")
+	html_end := index_of(lower, "</html>")
 	if html_end >= 0 {
 		return substring(html, 0, html_end) + tag + substring(html, html_end, len(html))
 	}
@@ -2643,6 +2754,10 @@ func featured_image_html_tag(featured_image_url, title) {
 }
 
 func render_layout(layout_template, settings, route, page_title, meta_description, navigation, content, page_meta) {
+	return render_with_script("", layout_template, settings, route, page_title, meta_description, navigation, content, page_meta)
+}
+
+func render_with_script(script, layout_template, settings, route, page_title, meta_description, navigation, content, page_meta) {
 	# Delegates to the native renderer (compiled once, byte-identical to the
 	# previous interpreted body, which is preserved as render_layout_interpreted).
 	# Kujo 1.5's native JSON-LD encoder does not escape HTML script delimiters or
@@ -2660,7 +2775,8 @@ func render_layout(layout_template, settings, route, page_title, meta_descriptio
 		webmcp_skip = parse_bool_value(page_meta["webmcp_skip"], false)
 	}
 	if settings["webmcp"] && !webmcp_skip {
-		html = inject_webmcp_runtime(html, settings, route)
+		if script == "" { script = webmcp_script(settings, route) }
+		html = inject_webmcp_runtime(html, script)
 	}
 	return html
 }
@@ -4631,7 +4747,7 @@ func build_site(settings, shared_posts) {
 	if settings["posts_at_root"] {
 		post_prefix = ""
 	}
-	summary_key := "posts-v2:" + to_json([shards, settings["no_index"], settings["no_aux"], settings["webmcp"], settings["drafts"]]) + ":"
+	summary_key := "posts-v2:" + to_json([shards, settings["no_index"], settings["no_aux"], settings["webmcp"], settings["drafts"], archives, full_text]) + ":"
 	summary_path := path_join(output_dir, ".kujo-summary-" + to_string(shard) + ".tmp")
 	if phase == "posts" && path_exists(summary_path) {
 		delete_file(summary_path)
@@ -4794,6 +4910,14 @@ func build_site(settings, shared_posts) {
 	article_terms_count := 0
 	post_projections := {}
 	projection_count := 0
+	# Bound retained documents to 32 MiB across in-process shards.
+	documents := []
+	doc_budget := 0
+	if full_text && phase == "posts" && shared_posts != null { doc_budget = 33554432 / shards }
+	# Post slugs are single segments, so every post shares the same relative
+	# path to the adapter and site index, even with a custom blog prefix.
+	post_script := ""
+	if do_posts && settings["webmcp"] { post_script = webmcp_script(settings, post_prefix + "post/") }
 	post_file_idx := shard
 	loop {
 		if post_file_idx >= len(post_files) || !do_posts {
@@ -4896,11 +5020,9 @@ func build_site(settings, shared_posts) {
 		post_html := ""
 		excerpt := ""
 		cache_hit := false
-		cache_key := ""
-		cache_file := ""
 		if incremental {
-			cache_key = sha256(env("KUJO_SSG_WATCH_CHILD") + source)
-			cache_file = sha256(post_file) + ".json"
+			cache_key := sha256(env("KUJO_SSG_WATCH_CHILD") + source)
+			cache_file := sha256(post_file) + ".json"
 			cache_path := path_join(".kujo-ssg-cache", cache_file)
 			if path_exists(cache_path) && !path_is_symlink(cache_path) {
 				cached := parse_json(read_file(cache_path))
@@ -5022,7 +5144,8 @@ func build_site(settings, shared_posts) {
 				})
 			}
 
-			post_html = render_layout(
+			post_html = render_with_script(
+				post_script,
 				layout_template,
 				settings,
 				route,
@@ -5052,6 +5175,16 @@ func build_site(settings, shared_posts) {
 			post_sitemap = push(post_sitemap, sitemap_url_entry(site_url, route, post_date["iso"], blog_prefix))
 		}
 
+		if (settings["webmcp"] || archives) && !post_is_draft {
+			public_groups := {}
+			# With no lookups or inline groups the normalized terms are
+			# already available. public_taxonomies handles deduplication.
+			if len(tax_lookup_keys) == 0 && len(keys(meta["taxonomies"])) == 0 && len(trim(to_string(meta["category"]))) == 0 {
+				public_groups = {"categories": categories, "tags": tags}
+			} else {
+				public_groups = resolve_taxonomy_groups(meta, "posts", taxonomy_lookups)
+			}
+		}
 		if need_records {
 			if post_date["sort_key"] > newest_date_sort {
 				newest_date_sort = post_date["sort_key"]
@@ -5070,13 +5203,19 @@ func build_site(settings, shared_posts) {
 				"date_rfc822": post_date["rfc822"]
 			}
 			if archives && !post_is_draft && !meta["search_exclude"] {
-				if len(tax_lookup_keys) == 0 && len(keys(meta["taxonomies"])) == 0 && len(trim(to_string(meta["category"]))) == 0 {
-					payload["groups"] = {"tags": tags, "categories": categories}
-				} else {
-					payload["groups"] = resolve_taxonomy_groups(meta, "posts", taxonomy_lookups)
-				}
+				payload["groups"] = public_groups
 			}
-			if full_text && !post_is_draft && !meta["search_exclude"] { payload["source"] = post_file }
+			if full_text && !post_is_draft && !meta["search_exclude"] {
+				if doc_budget > 0 {
+					doc := document_text(site_url, route, title, parsed["body"])
+					doc_budget = doc_budget - byte_length(doc)
+					if doc_budget >= 0 {
+						payload["doc"] = [shard, len(documents)]
+						documents = push(documents, doc)
+					}
+				}
+				if has_key(payload, "doc") == 0 { payload["source"] = post_file }
+			}
 			post_record := post_sort_key + "\t" + encode_post_record_field(route) + "\t" + to_json(payload)
 			post_records = push(post_records, post_record)
 		}
@@ -5084,14 +5223,6 @@ func build_site(settings, shared_posts) {
 			updated_iso := ""
 			if len(trim(to_string(meta["last_updated"]))) > 0 {
 				updated_iso = parse_post_date(meta["last_updated"])["iso"]
-			}
-			public_groups := {}
-			# With no lookups or inline groups the normalized terms are
-			# already available. public_taxonomies handles deduplication.
-			if len(tax_lookup_keys) == 0 && len(keys(meta["taxonomies"])) == 0 && len(trim(to_string(meta["category"]))) == 0 {
-				public_groups = {"categories": categories, "tags": tags}
-			} else {
-				public_groups = resolve_taxonomy_groups(meta, "posts", taxonomy_lookups)
 			}
 			projection_key := to_json(public_groups)
 			projected := {}
@@ -5143,7 +5274,7 @@ func build_site(settings, shared_posts) {
 			"Posts phase complete (shard " + to_string(shard) + " of " + to_string(shards) + ")",
 			"  Posts rendered: " + to_string(post_count)
 		])
-		return null
+		return documents
 	}
 
 	# Materialize and order the post index in a few native, near-linear calls.
@@ -5469,6 +5600,30 @@ func build_site(settings, shared_posts) {
 
 	# Workers have finished. The index reads immutable fragments and
 	# writes its own file independently of listings and auxiliary outputs.
+	# Overlap ordered archive collection with listings and public indexing.
+	extra_tasks := []
+	extra_parts := []
+	concurrent := phase == "finalize" && shards > 1 && len(posts_sorted) >= 256
+	if archives || full_text {
+		context := {"archives": archives, "full": full_text, "base": public_base, "site": site_url,
+			"root": posts_root, "defaults": defaults, "bodies": shared_posts}
+		if concurrent {
+			# Leave room for four listing tasks, the index and its four decoders.
+			lanes := shards
+			if lanes > 4 { lanes = 4 }
+			width := (len(posts_sorted) + lanes - 1) / lanes
+			first := 0
+			loop {
+				if first >= len(posts_sorted) { break }
+				stop := first + width
+				if stop > len(posts_sorted) { stop = len(posts_sorted) }
+				extra_tasks = push(extra_tasks, collect_archive_range(context, posts_sorted, first, stop))
+				first = stop
+			}
+		} else {
+			extra_parts = push(extra_parts, archive_range(context, posts_sorted, 0, len(posts_sorted)))
+		}
+	}
 	index_task := null
 	if settings["webmcp"] {
 		webmcp_record_paths := [webmcp_records_tmp]
@@ -5569,7 +5724,11 @@ func build_site(settings, shared_posts) {
 	if archives || full_text {
 		archive_map := ""
 		if want_sitemap { archive_map = sitemap_tmp }
-		publish_post_extras(settings, posts_sorted, full_path, archive_map, defaults)
+		for extra in extra_tasks {
+			part := await extra
+			extra_parts = push(extra_parts, part)
+		}
+		publish_post_extras(settings, extra_parts, full_path, archive_map, concurrent)
 	}
 	if !settings["no_aux"] {
 		if len(site_url) > 0 {
@@ -5750,8 +5909,7 @@ func build_site(settings, shared_posts) {
 }
 
 async func render_post_shard(config, files) {
-	build_site(config, files)
-	return true
+	return build_site(config, files)
 }
 
 func elapsed_seconds(start, finish) {
@@ -5778,17 +5936,19 @@ func build_parallel(settings) {
 		tasks = push(tasks, render_post_shard(worker, files))
 		i := i + 1
 	}
+	bodies := []
 	i := 0
 	loop {
 		if i >= count { break }
 		task := tasks[i]
 		done := await task
-		if !done { exit(1) }
+		if type(done) != "array" { exit(1) }
+		bodies = push(bodies, done)
 		i := i + 1
 	}
 	rendered := performance_now()
 	print("[3/3] finalize")
-	build_site({...settings, "phase": "finalize"}, null)
+	build_site({...settings, "phase": "finalize"}, bodies)
 	finished := performance_now()
 	print("  phases: setup=" + elapsed_seconds(start, ready) + "s  render=" + elapsed_seconds(ready, rendered) + "s  finalize=" + elapsed_seconds(rendered, finished) + "s")
 	print("Parallel build complete in " + elapsed_seconds(start, finished) + "s (" + label + " shards, " + label + " concurrency)")

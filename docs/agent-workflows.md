@@ -123,3 +123,23 @@ generate_agents: true
   The file stays outside generated site output.
 
 For large projects, see the [bounded inspection and export limits](ability-integration.md).
+
+## Building large archives
+
+Use automatic sharding to reuse Markdown from the post workers.
+
+```sh
+bash scripts/build-parallel.sh auto auto --site-url https://example.org \
+  --taxonomy-archives --llms-full --content-schema schema.json --generate-agents
+```
+
+In-process workers retain up to 32 MiB of full-text document strings across
+all shards. Above that budget, the builder rereads the remaining eligible
+sources. Serial and separate-process builds also use source files. Drafts
+and search exclusions apply to both paths.
+
+For at least 256 records and multiple shards, up to four tasks group
+contiguous ranges in listing order while the site index and listings build.
+The coordinator merges ranges in order and checks collisions across ranges.
+Up to four writers own separate term directories. Only the coordinator
+appends archive sitemap entries, in the same order as the serial build.
