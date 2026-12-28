@@ -70,3 +70,26 @@ clean comparisons, that run included removal of the previous site. The
 builder reported 60.2 seconds for setup, 14.5 for rendering and 78.9 for
 finalization. Those figures include heavy background load and cannot isolate
 the cost of any one option.
+
+## Output parity
+
+A separate comparison built the standard publishing fixture into two fresh
+output directories and used `diff -qr` after each pair. All six pairs were
+byte-identical, including the sitemap, feeds and WebMCP index. The times
+below are in milliseconds and are separate from the Hugo benchmark.
+
+| Posts | Pair | First | Previous Kujo | Kujo |
+|---|---:|---|---:|---:|
+| 1,000 | 1 | Kujo | 2205 | 2254 |
+| 1,000 | 2 | Previous | 1382 | 1629 |
+| 1,000 | 3 | Kujo | 1148 | 1351 |
+| 1,000 | 4 | Previous | 1056 | 1179 |
+| 10,000 | 1 | Kujo | 13153 | 16201 |
+| 10,000 | 2 | Previous | 31273 | 17921 |
+
+The new revision took longer in all four small pairs and in one of the
+two large pairs. The one-minute system load average exceeded 300 on this
+12-thread host, so the extra comparison stopped after two balanced large
+pairs. All four rounds of the main benchmark completed. The difference
+between revisions warrants a repeat on an idle host before claiming that
+performance is unchanged.
