@@ -4548,7 +4548,9 @@ func build_site(settings) {
 		post_file := post_files[post_file_idx]
 		post_file_idx := post_file_idx + shards
 		if uses_post_manifest {
-			if type(post_file) != "string" || !ends_with(post_file, ".md") || !path_is_file(post_file) || path_is_symlink(post_file) || !path_is_within_root(post_file, posts_root) || path_is_symlink(posts_root) {
+			# A regular file directly under the posts directory has no
+			# intermediate directories to resolve. Canonicalize nested paths.
+			if type(post_file) != "string" || !ends_with(post_file, ".md") || !path_is_file(post_file) || path_is_symlink(post_file) || path_is_symlink(posts_root) || (dirname(post_file) != posts_root && !path_is_within_root(post_file, posts_root)) {
 				print("Error: post manifest contains an invalid or out-of-root Markdown path")
 				exit(1)
 			}

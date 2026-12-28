@@ -48,6 +48,17 @@ assert_output_contains '5 shards, 5 concurrent'
 assert_output_contains 'Posts generated: 3'
 diff -r serial parallel
 
+# Direct children and nested files above succeeded. Neither an external
+# file nor a linked child should be admitted by the manifest reader.
+run_expect_success "${build[@]}" --phase setup --output checked
+ln -s ../pages/welcome.md content/posts/linked.md
+for path in content/pages/welcome.md content/posts/../pages/welcome.md content/posts/linked.md; do
+	printf '["%s"]\n' "$path" > checked/.kujo-post-manifest.json
+	run_expect_failure "${build[@]}" --phase posts --output checked
+	assert_output_contains 'invalid or out-of-root Markdown path'
+done
+rm content/posts/linked.md
+
 # The search index still consumes excerpts without any listing records.
 run_expect_success "${parallel[@]}" 4 2 --site-url https://example.org --no-index --no-aux --webmcp --output search
 assert_file_contains search/.well-known/kujo-site-index.json 'Explicit summary'
