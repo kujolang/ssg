@@ -70,6 +70,34 @@ for dir in full shards; do
 done
 diff -r full shards
 
+# Listing and feed-only builds must agree on decoded links across page breaks.
+cat > content/posts/encoded.md <<'POST'
+---
+title: "One, two %2C"
+tags: ["alpha,beta", "sale%25"]
+date: 2025-02-01
+---
+one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty extra
+POST
+run_expect_success "${build[@]}" --posts-per-page 1 --output listed
+run_expect_success "${build[@]}" --no-index --output unlisted
+diff listed/llms.txt unlisted/llms.txt
+assert_file_contains listed/llms.txt '[One, two %2C](https://example.org/blog/encoded/)'
+assert_file_contains listed/feed/index.xml 'twenty-nine thirty...'
+assert_file_contains listed/.well-known/kujo-site-index.json '"alpha,beta"'
+
+# Finalization must reject repeated IDs and URLs in valid record fragments.
+for field in ID URL; do
+	run_expect_success "${build[@]}" --phase setup
+	run_expect_success "${build[@]}" --phase posts
+	id='posts:custom'
+	url='/blog/custom/'
+	if [[ "$field" == URL ]]; then id='posts:other-id'; fi
+	printf 'posts\t%s\t%s\t{"id":"%s","url":"%s","type":"posts"}\n' "$url" "$id" "$id" "$url" >> output/.kujo-webmcp-records-0.tmp
+	run_expect_failure "${build[@]}" --phase finalize
+	assert_output_contains "Duplicate WebMCP public record $field"
+done
+
 # Incomplete, corrupt or mixed-mode worker output must not finalize.
 run_expect_success "${build[@]}" --phase setup "${lean[@]}"
 run_expect_failure "${build[@]}" --phase finalize "${lean[@]}"

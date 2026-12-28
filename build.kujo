@@ -633,16 +633,7 @@ func excerpt_from_html(html) {
 	if len(words) <= 30 {
 		return plain
 	}
-	out := []
-	i := 0
-	loop {
-		if i >= len(words) || i >= 30 {
-			break
-		}
-		out = push(out, words[i])
-		i := i + 1
-	}
-	return join(out, " ") + "..."
+	return join(slice(words, 0, 30), " ") + "..."
 }
 
 func parse_frontmatter(content, source_file) {
@@ -1052,8 +1043,31 @@ func public_navigation(settings, pages_data, custom_collections, content_type_co
 	return navigation
 }
 
+# unique preserves first occurrence order. Only scan for the failing
+# position on invalid input, retaining ID-before-URL diagnostic priority.
+func check_public_keys(ids, urls) {
+	distinct_ids := unique(ids)
+	distinct_urls := unique(urls)
+	if len(distinct_ids) == len(ids) && len(distinct_urls) == len(urls) {
+		return null
+	}
+	i := 0
+	loop {
+		if i >= len(ids) { break }
+		if i >= len(distinct_ids) || distinct_ids[i] != ids[i] {
+			print("Error: Duplicate WebMCP public record ID: " + ids[i])
+			exit(1)
+		}
+		if i >= len(distinct_urls) || distinct_urls[i] != urls[i] {
+			print("Error: Duplicate WebMCP public record URL: " + urls[i])
+			exit(1)
+		}
+		i := i + 1
+	}
+}
+
 func write_public_site_index(settings, pages_data, custom_collections, record_paths) {
-	combined := ""
+	chunks := []
 	path_idx := 0
 	loop {
 		if path_idx >= len(record_paths) {
@@ -1066,20 +1080,18 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		}
 		chunk := trim(read_file(record_path))
 		if len(chunk) > 0 {
-			if len(combined) > 0 {
-				combined = combined + "\n"
-			}
-			combined = combined + chunk
+			chunks = push(chunks, chunk)
 		}
 	}
 
 	record_lines := []
-	if len(combined) > 0 {
-		record_lines = sort(split(combined, "\n"))
+	if len(chunks) > 0 {
+		record_lines = sort(split(join(chunks, "\n"), "\n"))
 	}
 
-	seen_ids := {}
-	seen_urls := {}
+	record_ids := []
+	record_urls := []
+	items := []
 	content_type_counts := {}
 	content_type_taxonomies := {}
 	record_idx := 0
@@ -1110,16 +1122,9 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 			print("Error: Unsafe WebMCP public record URL or ID: " + record_id)
 			exit(1)
 		}
-		if has_key(seen_ids, record_id) {
-			print("Error: Duplicate WebMCP public record ID: " + record_id)
-			exit(1)
-		}
-		if has_key(seen_urls, record_url) {
-			print("Error: Duplicate WebMCP public record URL: " + record_url)
-			exit(1)
-		}
-		seen_ids[record_id] = true
-		seen_urls[record_url] = true
+		record_ids = push(record_ids, record_id)
+		record_urls = push(record_urls, record_url)
+		items = push(items, record)
 		if has_key(content_type_counts, record_type) {
 			content_type_counts[record_type] = content_type_counts[record_type] + 1
 		} else {
@@ -1142,11 +1147,9 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 			}
 		}
 		content_type_taxonomies[record_type] = type_taxonomies
-		# Replace the sortable fragment with its serializer-produced JSON before
-		# constructing the final array in one native parse.
-		record_lines[record_idx] = fields[3]
 		record_idx := record_idx + 1
 	}
+	check_public_keys(record_ids, record_urls)
 
 	type_titles := {"pages": "Pages", "posts": "Posts"}
 	type_listings := {}
@@ -1193,10 +1196,6 @@ func write_public_site_index(settings, pages_data, custom_collections, record_pa
 		content_types = push(content_types, type_info)
 	}
 
-	items := []
-	if len(record_lines) > 0 {
-		items = parse_json("[" + join(record_lines, ",") + "]")
-	}
 	index_document := {
 		"schema": "kujo-ssg-site-index/v1",
 		"generated_by": {"name": "kujo-ssg", "version": VERSION},
@@ -1379,6 +1378,10 @@ func taxonomy_names_from_meta(meta, content_type, taxonomy_lookups) {
 		}
 	}
 
+	# Only keys backed by a lookup can introduce more taxonomies.
+	if len(keys(taxonomy_lookups)) == 0 {
+		return names
+	}
 	meta_keys := keys(meta)
 	j := 0
 	loop {
@@ -3304,6 +3307,9 @@ func sitemap_url_entry(site_url, route, lastmod_iso, blog_prefix) {
 
 func encode_post_record_field(value) {
 	encoded := to_string(value)
+	if !regex_match(encoded, "[%,\\t\\r\\n]") {
+		return encoded
+	}
 	encoded = replace(encoded, "%", "%25")
 	encoded = replace(encoded, "\t", "%09")
 	encoded = replace(encoded, "\n", "%0A")
@@ -3314,6 +3320,9 @@ func encode_post_record_field(value) {
 
 func decode_post_record_field(value) {
 	decoded := to_string(value)
+	if contains(decoded, "%") == 0 {
+		return decoded
+	}
 	decoded = replace(decoded, "%09", "\t")
 	decoded = replace(decoded, "%0A", "\n")
 	decoded = replace(decoded, "%0D", "\r")
@@ -3353,6 +3362,10 @@ func read_shard_summary(path, expected) {
 		exit(1)
 	}
 	return {"count": to_int(fields[1]), "date": date}
+}
+
+func post_link(title, site_url, route) {
+	return "- [" + title + "](" + site_url + "/" + route + ")\n"
 }
 
 # Parse an escaped tab-delimited post index record back into a dict.
@@ -4631,7 +4644,7 @@ func build_site(settings) {
 	# Materialize and order the post index in a few native, near-linear calls.
 	# In finalize, merge every shard's record file first.
 	posts_sorted := []
-	combined_records := ""
+	record_chunks := []
 	if phase == "finalize" && need_records {
 		merge_shard_idx := 0
 		loop {
@@ -4643,19 +4656,16 @@ func build_site(settings) {
 			if path_exists(shard_records) {
 				shard_chunk := trim(read_file(shard_records))
 				if len(shard_chunk) > 0 {
-					if len(combined_records) > 0 {
-						combined_records = combined_records + "\n"
-					}
-					combined_records = combined_records + shard_chunk
+					record_chunks = push(record_chunks, shard_chunk)
 				}
 			}
 		}
 	} else if need_records && post_count > 0 && path_exists(records_tmp) {
-		combined_records = trim(read_file(records_tmp))
+		record_chunks = [trim(read_file(records_tmp))]
 		delete_file(records_tmp)
 	}
-	if len(combined_records) > 0 {
-		posts_sorted = sort(split(combined_records, "\n"))
+	if len(record_chunks) > 0 {
+		posts_sorted = sort(split(join(record_chunks, "\n"), "\n"))
 	}
 
 	if need_records && len(posts_sorted) != post_count {
@@ -4977,6 +4987,9 @@ func build_site(settings) {
 		}
 	}
 
+	# Reuse decoded listing records for the public Markdown directory.
+	collect_links := !settings["no_aux"] && settings["llms"] == "public" && len(site_url) > 0
+	post_links := []
 	if !settings["no_index"] {
 		featured_posts_cards := ""
 		featured_posts_limit := 4
@@ -5009,6 +5022,9 @@ func build_site(settings) {
 					break
 				}
 				post := parse_post_record(posts_sorted[i])
+				if collect_links {
+					post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
+				}
 				cards := cards + listing_card_html(post["route"], post["title"], post["excerpt"], post["featured_image"], post["tags"], "Read Article")
 				i := i + 1
 			}
@@ -5181,20 +5197,20 @@ func build_site(settings) {
 		write_file(path_join(output_dir, "robots.txt"), robots)
 
 		if settings["llms"] == "public" && len(site_url) > 0 {
-			# Streamed to the output file directly (O(1) appends) since string
-			# concatenation of a large body is O(n^2) in Kujo.
 			llms_path := path_join(output_dir, "llms.txt")
 			write_file(llms_path, "# " + settings["site_title"] + "\n\nThis site contains structured content formatted for LLM-friendly consumption.\n\n## Posts\n")
-			llms_post_idx := 0
-			loop {
-				if llms_post_idx >= len(posts_sorted) {
-					break
+			if settings["no_index"] {
+				llms_post_idx := 0
+				loop {
+					if llms_post_idx >= len(posts_sorted) {
+						break
+					}
+					post := parse_post_record(posts_sorted[llms_post_idx])
+					post_links = push(post_links, post_link(post["title"], site_url, post["route"]))
+					llms_post_idx := llms_post_idx + 1
 				}
-
-				post := parse_post_record(posts_sorted[llms_post_idx])
-				llms_post_idx := llms_post_idx + 1
-				append_file(llms_path, "- [" + post["title"] + "](" + site_url + "/" + post["route"] + ")\n")
 			}
+			append_file(llms_path, join(post_links, ""))
 			append_file(llms_path, "\n## Pages\n")
 			built_page_idx := 0
 			loop {
