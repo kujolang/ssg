@@ -10,6 +10,7 @@ const site = 'https://example.org'
 const root = fs.mkdtempSync(join(tmpdir(), 'publishing-'))
 const trials = Number(process.env.TRIALS ?? 3)
 const baseline = process.env.KUJO_BASELINE
+const compareArchives = process.env.COMPARE_ARCHIVES === '1'
 const sizes = process.argv.slice(2).map(Number)
 const pad = (i) => String(i).padStart(5, '0')
 const slug = (i) => 'article-' + pad(i)
@@ -114,6 +115,10 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
       if (trial % 4 < 2) engines.unshift('Before')
       else engines.push('Before')
     }
+    if (compareArchives) {
+      if (trial % 4 < 2) engines.push('Archives')
+      else engines.unshift('Archives')
+    }
     for (const engine of engines) {
       const h = engine === 'Hugo' ? 1 : 0
       if (baseline && !h) {
@@ -133,11 +138,12 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
             site,
             '--posts-per-page',
             '25',
+            ...(engine === 'Archives' ? ['--taxonomy-archives'] : []),
           ]
       const start = performance.now()
       const log = execFileSync(cmd, args, { cwd, encoding: 'utf8' })
       const ms = Math.round(performance.now() - start)
-      const files = verify(out, n, h)
+      const files = verify(out, n, h, engine === 'Archives')
       const intervals = h ? undefined : outputIntervals(out, n)
       console.log(
         JSON.stringify({
@@ -171,7 +177,7 @@ function outputIntervals(out, n) {
   }
 }
 
-function verify(out, n, hugo) {
+function verify(out, n, hugo, checkArchives) {
   const read = (file) => fs.readFileSync(join(out, file), 'utf8')
   const ids = Array.from({ length: n }, (_, i) => i + 1)
   const urls = ids.map((i) => site + '/blog/' + slug(i) + '/')
@@ -225,9 +231,10 @@ function verify(out, n, hugo) {
   }
   listing('', ids)
   listing('blog/', ids)
-  if (hugo) {
+  if (hugo || checkArchives) {
     for (const [key, members] of archives) listing(key + '/', members)
-  } else {
+  }
+  if (!hugo) {
     assert.deepEqual(
       Array.from(
         read('llms.txt').matchAll(/\((https:\/\/example\.org\/blog\/article-\d+\/)\)/g),
