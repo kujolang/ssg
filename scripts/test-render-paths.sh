@@ -115,4 +115,28 @@ mkdir content/posts
 run_expect_success "${parallel[@]}" 2 2 "${lean[@]}"
 assert_output_contains 'Posts generated: 0'
 assert_path_missing output/.kujo-summary-0.tmp
+# Cross the 256-post flush boundary and interleave recurring taxonomies.
+echo '<article>{{title}} {{date}} {{tags_html}} {{body}}</article>' > templates/post.html
+for ((i=1; i<=257; i++)); do
+	printf '%s\ntitle: "Field %s & notes"\ndate: 2024-02-29\ntags: [topic-%s, common]\n%s\nBody\n' \
+		--- "$i" "$((i%3))" --- > "content/posts/post-$i.md"
+done
+run_expect_success "${parallel[@]}" auto 1 --site-url https://example.org --posts-per-page 25 --output batched
+assert_output_contains '1 shards, 1 concurrent'
+assert_output_contains 'Posts generated: 257'
+assert_file_contains batched/blog/post-257/index.html 'Field 257 &amp; notes'
+assert_file_contains batched/blog/post-257/index.html 'February 29, 2024'
+assert_file_contains batched/llms.txt '[Field 257 & notes](https://example.org/blog/post-257/)'
+assert_file_contains batched/sitemap.xml 'https://example.org/blog/post-257/'
+assert_path_exists batched/blog/page/11/index.html
+node - <<'JS'
+const assert = require('node:assert/strict')
+const index = require('./batched/.well-known/kujo-site-index.json')
+const posts = index.items.filter(item => item.type === 'posts')
+assert.equal(posts.length, 257)
+for (const post of posts) {
+  const id = Number(post.slug.split('-')[1])
+  assert.deepEqual(post.taxonomies.tags, ['common', 'topic-' + id % 3])
+}
+JS
 echo 'Render path checks passed'
