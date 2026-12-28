@@ -5990,6 +5990,11 @@ func watch_project(settings, cli) {
 	if contains(list_dir("."), cache) && path_is_symlink(cache) { publishing_error("Unsafe watch cache") }
 	ensure_dir(cache)
 	session := to_string(current_timestamp())
+	# Cross-session reuse is opt-in for trusted local projects. Pin the
+	# executable bytes and the full command, including CLI overrides.
+	if env("KUJO_SSG_PERSIST_CACHE") == "1" && path_is_file(bin) {
+		session = sha256(to_json([sha256_file(bin), command]))
+	}
 	previous := ""
 	loop {
 		try {
@@ -5999,7 +6004,7 @@ func watch_project(settings, cli) {
 			if len(normalized["errors"]) == 0 && len(fresh["errors"]) == 0 {
 				settings = normalized["settings"]
 			}
-			parts := [session, input_digest(settings["content"], true)]
+			parts := [session, settings, input_digest(settings["content"], true)]
 			for path in ["build.kujo", "kujo-ssg.yml", "kujo-ssg.yaml", "kujo-ssg.json", settings["templates"], settings["assets"], "static", settings["content_schema"]] {
 				if type(path) == "string" && len(path) > 0 { parts = push(parts, input_digest(path, false)) }
 			}

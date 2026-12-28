@@ -13,7 +13,7 @@ const read = (path) => fs.readFileSync(join(cwd, path), 'utf8')
 const write = (path, text) => fs.writeFileSync(join(cwd, path), text)
 const exists = (path) => fs.existsSync(join(cwd, path))
 const build = (...args) =>
-  execFileSync(bin, ['run', 'build.kujo', '--', ...args], {
+  execFileSync(bin, ['run', 'build.kujo', ...(args.length ? ['--', ...args] : [])], {
     cwd,
     encoding: 'utf8',
     stdio: 'pipe',
@@ -122,7 +122,13 @@ try {
   assert.equal((await call('project')).result.structuredContent.settings.output, 'output')
   assert.equal((await call('validate_sources')).result.structuredContent.scanned, 6)
   assert.equal((await call('diagnostics')).result.structuredContent.status, 'unavailable')
-  watcher = spawn(bin, ['run', 'build.kujo', '--', '--watch'], { cwd, stdio: 'inherit' })
+  const startWatch = () =>
+    spawn(bin, ['run', 'build.kujo', '--', '--watch'], {
+      cwd,
+      stdio: 'inherit',
+      env: { ...process.env, KUJO_BIN: bin, KUJO_SSG_PERSIST_CACHE: '1' },
+    })
+  watcher = startWatch()
   let last = 0
   async function until(status) {
     const end = Date.now() + 45000
@@ -156,6 +162,13 @@ try {
   watcher.kill('SIGINT')
   const timeout = delay(6000, -1, { ref: false })
   assert.equal(await Promise.race([stopped, timeout]), 0)
+  if (fs.existsSync(bin)) {
+    watcher = startWatch()
+    assert.match(await until('ok'), /Cached posts reused: 3/)
+    const exited = new Promise((resolve) => watcher.once('exit', resolve))
+    watcher.kill('SIGINT')
+    assert.equal(await Promise.race([exited, delay(6000, -1, { ref: false })]), 0)
+  }
   console.log('Agent workflow contracts passed')
 } finally {
   watcher?.kill('SIGKILL')

@@ -25,6 +25,17 @@ regenerates listings, feeds and indexes so deleted routes disappear. Build
 failures can leave partial output. Publish only a successful clean build.
 The watcher does not serve HTTP or refresh a browser.
 
+For a trusted project, opt into reuse across watcher restarts with
+
+```bash
+KUJO_BIN="$(command -v kujo)" KUJO_SSG_PERSIST_CACHE=1 kujo run build.kujo -- --watch
+```
+
+This requires a file path for KUJO_BIN. The cache key includes the runtime
+file hash, command arguments, settings, shared input hashes and post source.
+Keep the executable fixed while watching. Clear the cache after moving
+the project or changing external dependencies. Clean builds bypass it.
+
 Keep `.kujo-ssg-cache/` private and out of deployment artifacts. It contains
 rendered content, possibly drafts, and the last build log. Delete it between
 sessions to reclaim space. The JSON snapshot at
