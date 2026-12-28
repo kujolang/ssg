@@ -1,0 +1,103 @@
+# Read-only stdio server for a trusted local SSG checkout. No client-provided
+# paths, shell commands, writes, build triggers or network listeners.
+func problem(id, code, message) {
+	return {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}
+}
+
+func reply(id, value) {
+	return {"jsonrpc": "2.0", "id": id, "result": value}
+}
+
+func tool(name, description) {
+	return {"name": name, "description": description,
+		"inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+		"annotations": {"readOnlyHint": true, "openWorldHint": false}}
+}
+
+func report(id, data, failed) {
+	return reply(id, {"content": [{"type": "text", "text": to_json(data)}], "structuredContent": data, "isError": failed})
+}
+
+func run_tool(id, name) {
+	if name == "diagnostics" {
+		dir := ".kujo-ssg-cache"
+		path := path_join(dir, "diagnostics.json")
+		if !path_exists(dir) || path_is_symlink(dir) || !path_exists(path) || path_is_symlink(path) {
+			return report(id, {"status": "unavailable"}, false)
+		}
+		return report(id, parse_json(read_file(path)), false)
+	}
+	bin := env("KUJO_BIN")
+	if len(bin) == 0 { bin = "kujo" }
+	resolved := spawn_process([bin, "run", "build.kujo", "--", "--inspect-config"], {"timeout_ms": 15000, "max_output_bytes": 65536})
+	config := parse_json(trim(resolved.stdout))
+	if name == "project" || resolved.exitcode != 0 { return report(id, config, resolved.exitcode != 0) }
+	command := ["python3", "scripts/ability-inspect.py"]
+	if name == "validate_sources" {
+		command = push(command, "source-validate")
+		command = push(command, config["settings"]["content"])
+	} else {
+		command = push(command, "readiness")
+		command = push(command, config["settings"]["output"])
+	}
+	result := spawn_process(command, {"timeout_ms": 120000, "max_output_bytes": 1048576})
+	return report(id, parse_json(trim(result.stdout)), result.exitcode != 0)
+}
+
+func dispatch(request, tools, ready) {
+	if type(request) != "dict" || has_key(request, "method") == 0 || type(request["method"]) != "string" || has_key(request, "jsonrpc") == 0 || request["jsonrpc"] != "2.0" {
+		return problem(null, -32600, "Invalid request")
+	}
+	if has_key(request, "id") == 0 { return null }
+	id := request["id"]
+	if type(id) != "string" && type(id) != "int" { return problem(null, -32600, "Invalid request id") }
+	method := request["method"]
+	params := {}
+	if has_key(request, "params") { params = request["params"] }
+	if type(params) != "dict" { return problem(id, -32602, "Expected object params") }
+	if method == "initialize" {
+		version := "2025-11-25"
+		if has_key(params, "protocolVersion") && contains(["2025-03-26", "2025-06-18"], params["protocolVersion"]) {
+			version = params["protocolVersion"]
+		}
+		return reply(id, {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "kujo-ssg", "version": "1.0.0"}})
+	}
+	if method == "ping" { return reply(id, {}) }
+	if !ready { return problem(id, -32002, "Initialize first") }
+	if method == "tools/list" { return reply(id, {"tools": tools}) }
+	if method != "tools/call" { return problem(id, -32601, "Unknown method") }
+	if has_key(params, "arguments") && (type(params["arguments"]) != "dict" || len(keys(params["arguments"])) > 0) {
+		return problem(id, -32602, "Tools accept no arguments")
+	}
+	for spec in tools {
+		if has_key(params, "name") && params["name"] == spec["name"] {
+			try { return run_tool(id, spec["name"]) } except err {
+				return report(id, {"message": "Local inspection failed. Check the project root, runtime and helper."}, true)
+			}
+		}
+	}
+	return problem(id, -32602, "Unknown tool")
+}
+
+tools := [
+	tool("project", "Resolve site paths and URL without building."),
+	tool("validate_sources", "Check Markdown file boundaries and frontmatter delimiters."),
+	tool("readiness", "Check generated metadata, links and auxiliary files."),
+	tool("diagnostics", "Read the latest watch snapshot including build errors and timestamps.")
+]
+initialized := false
+ready := false
+loop {
+	line := input("")
+	if len(line) == 0 { break }
+	response := null
+	try {
+		request := parse_json(line)
+		response = dispatch(request, tools, ready)
+		if response != null && has_key(response, "result") && request["method"] == "initialize" { initialized = true }
+		if response == null && initialized && request["method"] == "notifications/initialized" { ready = true }
+	} except err {
+		response = problem(null, -32700, "Parse error")
+	}
+	if response != null { print(to_json(response)) }
+}

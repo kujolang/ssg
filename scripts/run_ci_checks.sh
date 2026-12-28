@@ -82,6 +82,7 @@ main() {
 	bash scripts/test-docs-contract.sh
 	bash scripts/test-ability-contract.sh
 	bash scripts/test-large-ability.sh
+	node scripts/test-agent-workflows.mjs
 	bash scripts/test-ability-pack-integration.sh
 	"$KUJO_BIN" run ./build.kujo -- --site-url https://example.com
 	./scripts/validate-generated-output.sh output

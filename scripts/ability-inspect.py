@@ -96,8 +96,8 @@ def source_list(root: Path) -> dict:
     return {"operation": "source_list", "count": len(records), "details": records}
 
 
-def source_validate(root: Path) -> dict:
-    content = safe_dir(root, "content")
+def source_validate(root: Path, source: str = "content") -> dict:
+    content = safe_dir(root, source)
     errors: list[str] = []
     scanned = 0
     for path in files_under(content, (".md", ".markdown")):
@@ -228,8 +228,8 @@ def main() -> None:
     operation = sys.argv[1]
     if operation == "source-list" and len(sys.argv) == 2:
         result = source_list(root)
-    elif operation == "source-validate" and len(sys.argv) == 2:
-        result = source_validate(root)
+    elif operation == "source-validate" and len(sys.argv) in (2, 3):
+        result = source_validate(root, sys.argv[2] if len(sys.argv) == 3 else "content")
     elif operation == "output-inspect" and len(sys.argv) == 3:
         result = output_inspect(root, sys.argv[2])
     elif operation == "output-compare" and len(sys.argv) == 4:

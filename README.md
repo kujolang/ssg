@@ -415,7 +415,11 @@ That keeps file-based defaults in place while applying the CLI values for the cu
 - `--site-url <url>`
 - `--robots <public|private>`
 - `--llms <public|private>`
-- `--watch`: reserved, currently not implemented
+- `--watch` rebuilds on changes and reuses unchanged post renders.
+- `--content-schema <file>` checks raw frontmatter against collection schemas.
+- `--taxonomy-archives` publishes paginated post taxonomy archives.
+- `--llms-full` exports eligible Markdown bodies with public LLM output.
+- `--generate-agents` maintains a marked block in project-root AGENTS.md.
 - `--minify`: emit parser-minified CSS/JS assets (requires esbuild 0.28.2)
 - `--download-remote-images`: mirror remote `featured_image` URLs into output (needs outbound network — see [Runtime Capabilities](#runtime-capabilities))
 - `--allow-private-remote-images`: explicitly permit loopback/private remote image sources; ignored unless remote-image mirroring is enabled
@@ -501,6 +505,13 @@ the source file and delimiter line.
 `draft: true` excludes content from generated public outputs. Pass `--drafts` to
 include draft content in a build for preview/staging without publishing it by
 default.
+
+## Local agent workflows
+
+See [development and publishing for agents](docs/agent-workflows.md) for
+watch mode, diagnostics, schema examples and publishing options.
+Run `kujo run scripts/mcp.kujo` from a trusted project root to expose
+four read-only tools over stdio.
 
 ## Experimental WebMCP
 
