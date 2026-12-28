@@ -148,10 +148,10 @@ if (!process.env.KEEP_OUTPUT) fs.rmSync(root, { recursive: true, force: true })
 // Approximate intervals between output writes, measured after the build.
 function outputIntervals(out, n) {
   const time = (file) => fs.statSync(join(out, file)).mtimeMs
+  // WebMCP now runs concurrently. Compare the first and last listing writes.
   return {
     listingsMs: Math.round(
-      time('blog/page/' + Math.ceil(n / 25) + '/index.html') -
-        time('.well-known/kujo-site-index.json'),
+      time('blog/page/' + Math.ceil(n / 25) + '/index.html') - time('index.html'),
     ),
     llmsMs: Math.round(time('llms.txt') - time('robots.txt')),
   }
