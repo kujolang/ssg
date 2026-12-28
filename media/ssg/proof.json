@@ -1,0 +1,34 @@
+{
+  "release": "---\ntitle: Release notes\ndate: 2026-12-01\ndescription: A faster way to find your documents.\n---\n\n## Search every page\n\nUse the search bar to find guides and examples.",
+  "draft": "---\ntitle: Next release\ndate: 2026-12-02\ndraft: true\n---\n\n## Saved searches\n\nPin a search to revisit it later.",
+  "preview": [
+    "Build complete",
+    "Posts generated: 2",
+    "Output directory: preview"
+  ],
+  "production": [
+    "Build complete",
+    "Posts generated: 1",
+    "Output directory: output"
+  ],
+  "article": "<h1>Release notes</h1>\n<time>December 1, 2026</time>\n<h2>Search every page</h2>\n<p>Use the search bar to find guides and examples.</p>",
+  "rss": "<item><title>Release notes</title>",
+  "loc": "<loc>https://example.com/blog/release/</loc>",
+  "checks": [
+    {
+      "file": "blog/release/index.html",
+      "release": true,
+      "roadmap": false
+    },
+    {
+      "file": "feed/index.xml",
+      "release": true,
+      "roadmap": false
+    },
+    {
+      "file": "sitemap.xml",
+      "release": true,
+      "roadmap": false
+    }
+  ]
+}

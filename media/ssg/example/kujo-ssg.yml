@@ -1,0 +1,6 @@
+site_url: https://example.com
+site_title: Field Notes
+minify: false
+webmcp: false
+robots: public
+llms: public
