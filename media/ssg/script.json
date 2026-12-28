@@ -1,0 +1,73 @@
+{
+  "model_id": "eleven_v4",
+  "voice_id": "eXpIbVcVbLo8ZJQDlDnl",
+  "settings": {
+    "stability": 0.5
+  },
+  "bed_db": 0,
+  "duck_db": 7,
+  "attack_ms": 180,
+  "release_ms": 350,
+  "cues": [
+    {
+      "start": 0.08,
+      "end": 3.98,
+      "text": "Preview tomorrow’s post without publishing it today."
+    },
+    {
+      "start": 4.08,
+      "end": 7.98,
+      "text": "With Kujo S S G, your agent builds two versions."
+    },
+    {
+      "start": 8.08,
+      "end": 11.98,
+      "text": "Here are today’s release notes, written in Markdown."
+    },
+    {
+      "start": 12.08,
+      "end": 15.98,
+      "text": "The roadmap is still a draft. Mark it true."
+    },
+    {
+      "start": 16.08,
+      "end": 19.98,
+      "text": "Run the preview build with the drafts flag."
+    },
+    {
+      "start": 20.08,
+      "end": 23.98,
+      "text": "Both posts are ready for review."
+    },
+    {
+      "start": 24.08,
+      "end": 27.98,
+      "text": "Now build the public site without that flag."
+    },
+    {
+      "start": 28.08,
+      "end": 31.98,
+      "text": "Just the release notes make it through."
+    },
+    {
+      "start": 32.08,
+      "end": 35.98,
+      "text": "Your agent checks the generated page and the feed."
+    },
+    {
+      "start": 36.08,
+      "end": 39.98,
+      "text": "Then it checks the sitemap for the draft address."
+    },
+    {
+      "start": 40.08,
+      "end": 44.98,
+      "text": "Three checks passed. You decide when to deploy."
+    },
+    {
+      "start": 45.08,
+      "end": 47.98,
+      "text": "S S G. Built with Kujo."
+    }
+  ]
+}

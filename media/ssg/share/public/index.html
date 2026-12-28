@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSG · Preview tomorrow’s post</title>
+<meta name="description" content="Build a two-post preview and verify which post makes it to the public site.">
+<meta property="og:image" content="https://kujo-ssg-3f3abbf.devio-digital.workers.dev/poster-mono.jpg">
+<style>
+@font-face{font-family:"Departure Mono";src:url(DepartureMono-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+body{margin:0;background:white;color:black;font:16px/1.5 "Departure Mono",monospace}
+main{width:min(92vw,1160px,132vh);margin:4vh auto}
+header,footer,h1{display:flex;gap:1em;flex-wrap:wrap;align-items:center}
+h1{font-size:clamp(20px,3vw,30px);font-weight:400;gap:.55em;margin-right:auto}
+video{width:100%;aspect-ratio:16/9;display:block;background:white;border-block:2px solid black}
+video::cue{font-family:"Departure Mono",monospace;color:white;background:black}
+footer{margin-top:1.4em}
+span{margin-right:auto}
+a{color:black;text-underline-offset:5px}
+header a,a[download]{background:black;color:white;padding:.45em .85em;text-decoration:none}
+a:hover{text-decoration:underline}
+</style>
+<main>
+<header><h1><img src="K.svg" width="36" height="36" alt="">Kujo / SSG</h1><a href="https://github.com/kujolang/ssg">Try SSG</a></header>
+<video controls playsinline preload="metadata" poster="poster-mono.jpg" src="SSG.mp4?v=mono" aria-label="SSG workflow demonstration">
+<track kind="captions" src="captions.vtt" srclang="en" label="English">
+</video>
+<footer><span>SSG 1.2.2</span>
+<a href="/demo/blog/release/">Read the generated post</a>
+<a href="proof.json">Inspect CLI evidence</a>
+<a href="https://github.com/kujolang/ssg/tree/main/media/ssg">Explore the demo</a>
+<a download href="SSG.mp4?v=mono">Download MP4</a></footer>
+</main>
+</html>

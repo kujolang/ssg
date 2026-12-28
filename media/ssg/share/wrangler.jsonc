@@ -1,0 +1,6 @@
+{
+  "name": "kujo-ssg-3f3abbf",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "assets": {"directory":"./public"}
+}

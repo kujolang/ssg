@@ -1,0 +1,56 @@
+1
+00:00:00,080 --> 00:00:03,980
+Preview tomorrow’s post
+without publishing it today.
+
+2
+00:00:04,080 --> 00:00:07,980
+With Kujo S S G, your
+agent builds two versions.
+
+3
+00:00:08,080 --> 00:00:11,980
+Here are today’s release
+notes, written in Markdown.
+
+4
+00:00:12,080 --> 00:00:15,980
+The roadmap is still a draft.
+Mark it true.
+
+5
+00:00:16,080 --> 00:00:19,980
+Run the preview build
+with the drafts flag.
+
+6
+00:00:20,080 --> 00:00:23,980
+Both posts are ready for review.
+
+7
+00:00:24,080 --> 00:00:27,980
+Now build the public
+site without that flag.
+
+8
+00:00:28,080 --> 00:00:31,980
+Just the release notes make it through.
+
+9
+00:00:32,080 --> 00:00:35,980
+Your agent checks the
+generated page and the feed.
+
+10
+00:00:36,080 --> 00:00:39,980
+Then it checks the sitemap
+for the draft address.
+
+11
+00:00:40,080 --> 00:00:44,980
+Three checks passed.
+You decide when to deploy.
+
+12
+00:00:45,080 --> 00:00:47,980
+S S G. Built with Kujo.

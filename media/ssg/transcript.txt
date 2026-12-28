@@ -1,0 +1,23 @@
+Preview tomorrow’s post without publishing it today.
+
+With Kujo S S G, your agent builds two versions.
+
+Here are today’s release notes, written in Markdown.
+
+The roadmap is still a draft. Mark it true.
+
+Run the preview build with the drafts flag.
+
+Both posts are ready for review.
+
+Now build the public site without that flag.
+
+Just the release notes make it through.
+
+Your agent checks the generated page and the feed.
+
+Then it checks the sitemap for the draft address.
+
+Three checks passed. You decide when to deploy.
+
+S S G. Built with Kujo.
