@@ -5926,32 +5926,39 @@ func build_parallel(settings) {
 	files := markdown_files(path_join(settings["content"], "posts"))
 	ready := performance_now()
 	count := settings["shards"]
-	label := to_string(count)
-	print("[2/3] rendering posts: " + label + " shards, " + label + " at a time")
-	tasks := []
-	i := 0
-	loop {
-		if i >= count { break }
-		worker := {...settings, "phase": "posts", "shard": i}
-		tasks = push(tasks, render_post_shard(worker, files))
-		i := i + 1
+	# Keep shard order (including sitemap order) across bounded batches.
+	if count > len(files) {
+		count = len(files)
+		if count == 0 { count = 1 }
+		settings = {...settings, "shards": count}
 	}
+	label := to_string(count)
+	workers := count
+	if workers > 16 { workers = 16 }
+	print("[2/3] rendering posts: " + label + " shards, " + to_string(workers) + " at a time")
 	bodies := []
 	i := 0
 	loop {
 		if i >= count { break }
-		task := tasks[i]
-		done := await task
-		if type(done) != "array" { exit(1) }
-		bodies = push(bodies, done)
-		i := i + 1
+		tasks := []
+		loop {
+			if i >= count || len(tasks) >= workers { break }
+			worker := {...settings, "phase": "posts", "shard": i}
+			tasks = push(tasks, render_post_shard(worker, files))
+			i = i + 1
+		}
+		for task in tasks {
+			done := await task
+			if type(done) != "array" { exit(1) }
+			bodies = push(bodies, done)
+		}
 	}
 	rendered := performance_now()
 	print("[3/3] finalize")
 	build_site({...settings, "phase": "finalize"}, bodies)
 	finished := performance_now()
 	print("  phases: setup=" + elapsed_seconds(start, ready) + "s  render=" + elapsed_seconds(ready, rendered) + "s  finalize=" + elapsed_seconds(rendered, finished) + "s")
-	print("Parallel build complete in " + elapsed_seconds(start, finished) + "s (" + label + " shards, " + label + " concurrency)")
+	print("Parallel build complete in " + elapsed_seconds(start, finished) + "s (" + label + " shards, " + to_string(workers) + " concurrency)")
 }
 
 # Watch a trusted project from its root. Child builds isolate failures so a

@@ -38,14 +38,19 @@ else
     IN_PROCESS=0
 fi
 
-CORES="$( (sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8) )"
-if ! [[ "$CORES" =~ ^[0-9]+$ ]] || [ "$CORES" -lt 1 ]; then
-    CORES=8
-elif [ "$CORES" -gt 64 ]; then
-    CORES=64
-fi
-
 if [ "$CONCURRENCY" = "auto" ]; then
+    if [[ "$OSTYPE" == linux* ]]; then
+        CORES="$(nproc 2>/dev/null || echo 8)"
+    else
+        CORES="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
+    fi
+    if ! [[ "$CORES" =~ ^[0-9]+$ ]] || [ "$CORES" -lt 1 ]; then
+        CORES=8
+    elif [ "$IN_PROCESS" = 1 ] && [ "$CORES" -gt 16 ]; then
+        CORES=16
+    elif [ "$CORES" -gt 64 ]; then
+        CORES=64
+    fi
     CONCURRENCY="$CORES"
 fi
 

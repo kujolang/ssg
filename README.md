@@ -157,7 +157,9 @@ bash scripts/build-parallel.sh auto auto --posts-at-root \
 With `auto auto`, one Kujo process shares the discovered post paths across
 concurrent tasks. Supplying a number for either argument selects separate
 worker processes. Automatic shard selection uses one shard per worker.
-The default concurrency is the detected CPU count, capped at 64.
+Automatic concurrency uses the detected CPU count, capped at 16 in one
+process and 64 across separate processes. In-process builds skip empty
+shards and run explicit counts above 16 in ordered batches.
 With listings or auxiliary outputs enabled, the generator keeps its sorted
 post index. WebMCP can still generate searchable excerpts without that index.
 Static templates wrapping only `{{body}}` and `{{content}}` avoid computing
