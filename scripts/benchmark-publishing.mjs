@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path'
 const site = 'https://example.org'
 const root = fs.mkdtempSync(join(tmpdir(), 'publishing-'))
 const trials = Number(process.env.TRIALS ?? 3)
+const baseline = process.env.KUJO_BASELINE
 const sizes = process.argv.slice(2).map(Number)
 const pad = (i) => String(i).padStart(5, '0')
 const slug = (i) => 'article-' + pad(i)
@@ -107,7 +108,17 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
   assert(Number.isInteger(n) && n >= 50 && n <= 10000 && Number.isInteger(trials) && trials > 0)
   const dirs = [prepare(n, false), prepare(n, true)]
   for (let trial = 1; trial <= trials; trial++) {
-    for (const h of trial % 2 ? [0, 1] : [1, 0]) {
+    const engines = trial % 2 ? ['Kujo', 'Hugo'] : ['Hugo', 'Kujo']
+    // Alternate the pair and balance the baseline before and after it.
+    if (baseline) {
+      if (trial % 4 < 2) engines.unshift('Before')
+      else engines.push('Before')
+    }
+    for (const engine of engines) {
+      const h = engine === 'Hugo' ? 1 : 0
+      if (baseline && !h) {
+        fs.copyFileSync(engine === 'Before' ? baseline : 'build.kujo', join(dirs[0], 'build.kujo'))
+      }
       const cwd = dirs[h]
       const out = join(cwd, h ? 'public' : 'output')
       fs.rmSync(out, { recursive: true, force: true })
@@ -134,7 +145,7 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
           trial,
           files,
           intervals,
-          engine: h ? 'Hugo' : 'Kujo',
+          engine,
           ms,
           phases: log.match(/phases:.*/)?.[0],
         }),
@@ -148,11 +159,14 @@ if (!process.env.KEEP_OUTPUT) fs.rmSync(root, { recursive: true, force: true })
 // Approximate intervals between output writes, measured after the build.
 function outputIntervals(out, n) {
   const time = (file) => fs.statSync(join(out, file)).mtimeMs
-  // WebMCP now runs concurrently. Compare the first and last listing writes.
+  // Pagination ranges can finish out of order. Inspect both listings.
+  const writes = []
+  for (let page = 1; page <= Math.ceil(n / 25); page++) {
+    const path = page === 1 ? 'index.html' : 'page/' + page + '/index.html'
+    writes.push(time(path), time('blog/' + path))
+  }
   return {
-    listingsMs: Math.round(
-      time('blog/page/' + Math.ceil(n / 25) + '/index.html') - time('index.html'),
-    ),
+    listingsMs: Math.round(Math.max(...writes) - Math.min(...writes)),
     llmsMs: Math.round(time('llms.txt') - time('robots.txt')),
   }
 }
