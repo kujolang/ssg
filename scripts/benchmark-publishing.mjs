@@ -1,0 +1,235 @@
+// Local benchmark maintenance only. Node supplies a monotonic subprocess timer
+// and independent file checks for both generators. Run from the repository root.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+
+const site = 'https://example.org'
+const root = fs.mkdtempSync(join(tmpdir(), 'publishing-'))
+const trials = Number(process.env.TRIALS ?? 3)
+const sizes = process.argv.slice(2).map(Number)
+const pad = (i) => String(i).padStart(5, '0')
+const slug = (i) => 'article-' + pad(i)
+const date = (i) => new Date(Date.UTC(2025, 11, 32 - i)).toISOString().slice(0, 10)
+const tags = (i) => ['topic-' + (i % 20), 'topic-' + ((i + 7) % 20)]
+const category = (i) => 'section-' + (i % 5)
+const css = 'body { max-width: 48rem; margin: auto; font: 18px/1.5 system-ui }'
+const layout = `<!doctype html><html><head><title>{{page_title}}</title>
+<meta name="description" content="{{meta_description}}">{{canonical_tag}}
+{{rss_link_tag}}<link rel="stylesheet" href="/assets/site.css"></head>
+<body><nav><a href="/">Field notes</a></nav>{{content}}</body></html>`
+const hugoLayout = layout
+  .replace('{{page_title}}', '{{ .Title }}')
+  .replace('{{meta_description}}', '{{ .Description }}')
+  .replace('{{canonical_tag}}', '<link rel="canonical" href="{{ .Permalink }}">')
+  .replace(
+    '{{rss_link_tag}}',
+    '<link rel="alternate" type="application/rss+xml" href="/index.xml">',
+  )
+const article =
+  '<article><h1>{{title}}</h1><time>{{date}}</time> {{author}} {{categories_html}} {{tags_html}} {{body}}</article>'
+const hugoArticle =
+  '<article><h1>{{ .Title }}</h1><time>{{ .Date.Format "2006-01-02" }}</time> {{ .Params.author }} {{ range .Params.categories }}<span>{{ . }}</span>{{ end }} {{ range .Params.tags }}<span>{{ . }}</span>{{ end }} {{ .Content }}</article>'
+const list = `<main>{{ range .Paginator.Pages }}<article><h2><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
+{{ .Summary }}{{ range .Params.tags }}<span>{{ . }}</span>{{ end }}</article>{{ end }}
+{{ template "_internal/pagination.html" . }}</main>`
+
+function source(i) {
+  return `---
+title: Field note ${pad(i)}
+description: Survey results for station ${pad(i)}
+date: ${date(i)}
+author: Alex Rivers
+categories: [${category(i)}]
+tags: [${tags(i).join(', ')}]
+aliases: [/blog/${slug(i)}.html]
+---
+
+Station **${pad(i)}** sits on the eastern edge of the watershed. We returned to measure the stream after a week of steady rain and recorded the first signs of spring along the bank.
+
+## Morning observations
+
+We measured the water level at the old bridge and followed the trail downstream. The current was strongest where the channel narrowed between two limestone shelves.
+
+- Water temperature was ${10 + (i % 12)} degrees.
+- The gauge rose ${i % 9} centimeters overnight.
+- Tracks were visible in the mud below the crossing.
+
+## Next visit
+
+The next survey will cover the bend near the orchard. Bring a spare set of batteries for the recorder and compare the readings with the upstream station. See the [field notes](/blog/) for earlier visits to the watershed.
+`
+}
+
+function prepare(n, hugo) {
+  const cwd = join(root, String(n), hugo ? 'Hugo' : 'Kujo')
+  function write(path, data) {
+    fs.mkdirSync(dirname(join(cwd, path)), { recursive: true })
+    fs.writeFileSync(join(cwd, path), data)
+  }
+  if (hugo) {
+    write(
+      'hugo.toml',
+      `baseURL = "${site}/"
+title = "Field notes"
+enableRobotsTXT = true
+[pagination]
+pagerSize = 25
+[taxonomies]
+category = "categories"
+tag = "tags"
+[outputs]
+home = ["HTML","RSS"]
+section = ["HTML"]
+taxonomy = ["HTML"]
+term = ["HTML"]
+[services.rss]
+limit = 20`,
+    )
+    write('layouts/single.html', hugoLayout.replace('{{content}}', hugoArticle))
+    write('layouts/list.html', hugoLayout.replace('{{content}}', list))
+    write('layouts/home.html', hugoLayout.replace('{{content}}', list))
+    write('static/assets/site.css', css)
+  } else {
+    write('templates/layout.html', layout)
+    write('templates/post.html', article)
+    write('assets/site.css', css)
+    for (const f of ['build.kujo', 'scripts/build-parallel.sh']) write(f, fs.readFileSync(f))
+  }
+  for (let i = 1; i <= n; i++) write(`content/${hugo ? 'blog' : 'posts'}/${slug(i)}.md`, source(i))
+  return cwd
+}
+
+console.error('Working directory', root)
+for (const n of sizes.length ? sizes : [1000, 10000]) {
+  assert(Number.isInteger(n) && n >= 50 && n <= 10000 && Number.isInteger(trials) && trials > 0)
+  const dirs = [prepare(n, false), prepare(n, true)]
+  for (let trial = 1; trial <= trials; trial++) {
+    for (const h of trial % 2 ? [0, 1] : [1, 0]) {
+      const cwd = dirs[h]
+      const out = join(cwd, h ? 'public' : 'output')
+      fs.rmSync(out, { recursive: true, force: true })
+      const [cmd, ...args] = h
+        ? [process.env.HUGO_BIN || 'hugo', '--noBuildLock']
+        : [
+            'bash',
+            'scripts/build-parallel.sh',
+            'auto',
+            'auto',
+            '--site-url',
+            site,
+            '--posts-per-page',
+            '25',
+          ]
+      const start = performance.now()
+      const log = execFileSync(cmd, args, { cwd, encoding: 'utf8' })
+      const ms = Math.round(performance.now() - start)
+      const files = verify(out, n, h)
+      const intervals = h ? undefined : outputIntervals(out, n)
+      console.log(
+        JSON.stringify({
+          n,
+          trial,
+          files,
+          intervals,
+          engine: h ? 'Hugo' : 'Kujo',
+          ms,
+          phases: log.match(/phases:.*/)?.[0],
+        }),
+      )
+    }
+  }
+}
+
+if (!process.env.KEEP_OUTPUT) fs.rmSync(root, { recursive: true, force: true })
+
+// Approximate intervals between output writes, measured after the build.
+function outputIntervals(out, n) {
+  const time = (file) => fs.statSync(join(out, file)).mtimeMs
+  return {
+    listingsMs: Math.round(
+      time('blog/page/' + Math.ceil(n / 25) + '/index.html') -
+        time('.well-known/kujo-site-index.json'),
+    ),
+    llmsMs: Math.round(time('llms.txt') - time('robots.txt')),
+  }
+}
+
+function verify(out, n, hugo) {
+  const read = (file) => fs.readFileSync(join(out, file), 'utf8')
+  const ids = Array.from({ length: n }, (_, i) => i + 1)
+  const urls = ids.map((i) => site + '/blog/' + slug(i) + '/')
+  const rss = hugo ? 'index.xml' : 'feed/index.xml'
+  execFileSync('xmllint', ['--nonet', '--noout', rss, 'sitemap.xml'], { cwd: out })
+  const links = (file, tag) =>
+    Array.from(
+      read(file).matchAll(new RegExp('<' + tag + '>([^<]+)</' + tag + '>', 'g')),
+      (m) => m[1],
+    )
+  assert.deepEqual(links(rss, 'link').slice(1), urls.slice(0, 20))
+  assert.deepEqual(
+    links('sitemap.xml', 'loc')
+      .filter((u) => u.includes('/blog/article-'))
+      .sort(),
+    urls,
+  )
+  assert.equal(read('assets/site.css'), css)
+  assert(read('robots.txt').length)
+  const archives = new Map()
+  for (const i of ids) {
+    const html = read('blog/' + slug(i) + '/index.html')
+    for (const value of [
+      '<h1>Field note ' + pad(i) + '</h1>',
+      'Survey results for station ' + pad(i),
+      urls[i - 1],
+      'Alex Rivers',
+      '<strong>' + pad(i) + '</strong>',
+      '<li>',
+      date(i).slice(0, 4),
+      ...[category(i), ...tags(i)].map((t) => '>' + t + '</span>'),
+    ]) {
+      assert(html.includes(value), slug(i) + ' missing ' + value)
+    }
+    assert(read('blog/' + slug(i) + '.html').includes('/blog/' + slug(i) + '/'))
+    for (const key of ['categories/' + category(i), ...tags(i).map((t) => 'tags/' + t)]) {
+      if (!archives.has(key)) archives.set(key, [])
+      archives.get(key).push(i)
+    }
+  }
+  function listing(prefix, expected) {
+    for (let offset = 0; offset < expected.length; offset += 25) {
+      const file = prefix + (offset ? 'page/' + (offset / 25 + 1) + '/' : '') + 'index.html'
+      const links = read(file).matchAll(/href="\/blog\/article-(\d+)\/"/g)
+      assert.deepEqual(
+        [...new Set(Array.from(links, (m) => Number(m[1])))],
+        expected.slice(offset, offset + 25),
+        file,
+      )
+    }
+  }
+  listing('', ids)
+  listing('blog/', ids)
+  if (hugo) {
+    for (const [key, members] of archives) listing(key + '/', members)
+  } else {
+    assert.deepEqual(
+      Array.from(
+        read('llms.txt').matchAll(/\((https:\/\/example\.org\/blog\/article-\d+\/)\)/g),
+        (m) => m[1],
+      ),
+      urls,
+    )
+    const items = JSON.parse(read('.well-known/kujo-site-index.json')).items
+    assert.equal(items.length, n)
+    const index = new Map(items.map((item) => [item.slug, item]))
+    for (const i of ids) {
+      const item = index.get(slug(i))
+      assert.equal(item.published, date(i))
+      assert.deepEqual(item.taxonomies, { categories: [category(i)], tags: tags(i).sort() })
+    }
+  }
+  return fs.readdirSync(out, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())
+    .length
+}
