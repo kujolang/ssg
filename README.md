@@ -168,6 +168,7 @@ prevents finalization. Internally this drives `build.kujo`'s `--phase setup|post
 `--shard i --shards N` flags; the default `kujo run ./build.kujo` remains a normal
 single-process build. Each worker reports its post count and newest date.
 Finalization rejects missing or incompatible worker summaries.
+See the [1,000 and 10,000 article measurements](docs/audits/article-builds-2026-12-27.md) for timings and workload limits.
 
 If you run phases directly, restart with `--phase setup` when upgrading an
 interrupted build. Shard workers use an internal JSON manifest and check that
