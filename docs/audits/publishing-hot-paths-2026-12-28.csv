@@ -1,0 +1,72 @@
+series,size,trial,attempt,complete,quiet_round,engine,ms,files,idle_before_pct,other_cpu_pct,child_ticks,output_sha256,phases
+control-1000,1000,1,1,true,false,Kujo,506,2414,98.01,5.94,87,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.4s  finalize=0.1s
+control-1000,1000,1,1,true,false,Hugo,903,2235,90.15,41.11,94,,
+control-1000,1000,1,1,true,false,Previous,593,2414,98.02,10.17,96,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.5s  finalize=0.1s
+control-1000,1000,2,1,true,false,Previous,726,2414,92.54,26.71,98,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.6s  finalize=0.1s
+control-1000,1000,2,1,true,false,Hugo,594,2235,95.05,2.56,89,,
+control-1000,1000,2,1,true,false,Kujo,576,2414,98.99,12.07,89,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.4s  finalize=0.1s
+control-1000,1000,3,1,true,true,Previous,567,2414,94,4.42,94,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.4s  finalize=0.1s
+control-1000,1000,3,1,true,true,Kujo,526,2414,95.52,4.76,89,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.4s  finalize=0.1s
+control-1000,1000,3,1,true,true,Hugo,564,2235,94.53,0.9,84,,
+control-1000,1000,4,1,true,false,Hugo,663,2235,98.01,17.42,87,,
+control-1000,1000,4,1,true,false,Kujo,544,2414,98.01,8.26,90,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.4s  finalize=0.1s
+control-1000,1000,4,1,true,false,Previous,557,2414,94.03,2.73,96,67a18fb67623bb8ae8156071acae8bac7698c8a5bf7818c954a268897d6c6a03,phases: setup=0.0s  render=0.4s  finalize=0.1s
+control-10000,10000,1,1,false,false,Kujo,7662,24014,97.49,32.29,1020,57aae3468728ff15e29376e3bc66022d7263ef5a6253773e8ad2ba39bc9b01f9,phases: setup=0.1s  render=6.0s  finalize=1.5s
+control-10000-2,10000,1,1,true,false,Kujo,8826,24014,98,38.34,1005,57aae3468728ff15e29376e3bc66022d7263ef5a6253773e8ad2ba39bc9b01f9,phases: setup=0.1s  render=7.7s  finalize=0.9s
+control-10000-2,10000,1,1,true,false,Hugo,12584,22035,99,38,989,,
+control-10000-2,10000,1,1,true,false,Previous,11548,24014,98.01,52.53,1057,57aae3468728ff15e29376e3bc66022d7263ef5a6253773e8ad2ba39bc9b01f9,phases: setup=0.2s  render=9.6s  finalize=1.6s
+control-10000-2,10000,2,1,true,false,Previous,7977,24014,98.51,32.83,1012,57aae3468728ff15e29376e3bc66022d7263ef5a6253773e8ad2ba39bc9b01f9,phases: setup=0.1s  render=7.1s  finalize=0.7s
+control-10000-2,10000,2,1,true,false,Hugo,15943,22035,92.04,48.7,989,,
+control-10000-2,10000,2,1,true,false,Kujo,6897,24014,91.5,26.93,934,57aae3468728ff15e29376e3bc66022d7263ef5a6253773e8ad2ba39bc9b01f9,phases: setup=0.1s  render=5.8s  finalize=0.9s
+pairs-1000,1000,1,1,true,true,Kujo,535,2414,95.52,4.76,90,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,1,1,true,true,Hugo,577,2235,96.5,1.74,87,,
+pairs-1000,1000,2,1,true,false,Hugo,566,2235,98.01,0.89,85,,
+pairs-1000,1000,2,1,true,false,Kujo,559,2414,98.51,11.71,88,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,3,1,true,true,Kujo,508,2414,98.01,3.96,87,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,3,1,true,true,Hugo,596,2235,93.5,5.93,86,,
+pairs-1000,1000,4,1,true,false,Hugo,670,2235,93.97,19.7,86,,
+pairs-1000,1000,4,1,true,false,Kujo,538,2414,96.5,9.17,90,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,5,1,true,true,Kujo,505,2414,96.48,1.96,90,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,5,1,true,true,Hugo,577,2235,95.02,0.88,87,,
+pairs-1000,1000,6,1,true,true,Hugo,575,2235,94,3.54,85,,
+pairs-1000,1000,6,1,true,true,Kujo,514,2414,98.01,4.85,88,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,7,1,true,true,Kujo,513,2414,98.51,3.88,89,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,7,1,true,true,Hugo,575,2235,98.51,0,87,,
+pairs-1000,1000,8,1,true,false,Hugo,701,2235,90.05,21.58,91,,
+pairs-1000,1000,8,1,true,false,Kujo,512,2414,92.54,1.98,88,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,9,1,true,true,Kujo,512,2414,97.52,1.98,89,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-1000,1000,9,1,true,true,Hugo,577,2235,98.01,2.61,86,,
+pairs-1000,1000,10,1,true,true,Hugo,587,2235,98.51,5.98,84,,
+pairs-1000,1000,10,1,true,true,Kujo,495,2414,98.5,4.95,85,,phases: setup=0.0s  render=0.4s  finalize=0.1s
+pairs-10000,10000,1,1,true,false,Kujo,6490,24014,97.52,9.95,1125,,phases: setup=0.1s  render=5.6s  finalize=0.7s
+pairs-10000,10000,1,1,true,false,Hugo,6279,22035,98.5,10.91,886,,
+pairs-10000,10000,2,1,true,false,Hugo,6516,22035,95.02,16.86,904,,
+pairs-10000,10000,2,1,true,false,Kujo,5803,24014,96.52,18.53,881,,phases: setup=0.1s  render=5.0s  finalize=0.7s
+pairs-10000,10000,3,1,true,false,Kujo,6760,24014,98.5,18.37,1065,,phases: setup=0.1s  render=5.8s  finalize=0.8s
+pairs-10000,10000,3,1,true,false,Hugo,6097,22035,94.03,6.79,892,,
+pairs-10000,10000,4,1,true,false,Hugo,6095,22035,98.51,7.22,888,,
+pairs-10000,10000,4,1,true,false,Kujo,5444,24014,96,14.97,879,,phases: setup=0.1s  render=4.5s  finalize=0.7s
+pairs-10000,10000,5,1,true,false,Kujo,5373,24014,98.51,14.99,871,,phases: setup=0.1s  render=4.5s  finalize=0.7s
+pairs-10000,10000,5,1,true,false,Hugo,6501,22035,98,18.71,895,,
+pairs-10000,10000,6,1,true,false,Hugo,6588,22035,94.03,13.33,881,,
+pairs-10000,10000,6,1,true,false,Kujo,5251,24014,97.03,11.53,881,,phases: setup=0.1s  render=4.3s  finalize=0.8s
+pairs-10000,10000,7,1,true,false,Kujo,5081,24014,90.55,9.77,873,,phases: setup=0.1s  render=4.1s  finalize=0.8s
+pairs-10000,10000,7,1,true,false,Hugo,6663,22035,95.05,13.92,915,,
+pairs-10000,10000,8,1,true,false,Hugo,6233,22035,98.51,12.59,880,,
+pairs-10000,10000,8,1,true,false,Kujo,5785,24014,93.07,18.58,893,,phases: setup=0.1s  render=4.8s  finalize=0.8s
+pairs-10000,10000,9,1,true,false,Kujo,5365,24014,98.02,14.11,891,,phases: setup=0.1s  render=4.3s  finalize=0.9s
+pairs-10000,10000,9,1,true,false,Hugo,6455,22035,98.51,14.27,916,,
+pairs-10000,10000,10,1,true,false,Hugo,6609,22035,94.5,13.16,900,,
+pairs-10000,10000,10,1,true,false,Kujo,5089,24014,96.02,7.97,873,,phases: setup=0.1s  render=4.1s  finalize=0.8s
+pairs-10000-2,10000,11,1,true,false,Kujo,5492,24014,94,15.33,873,,phases: setup=0.1s  render=4.3s  finalize=1.1s
+pairs-10000-2,10000,11,1,true,false,Hugo,5967,22035,94.06,8.03,864,,
+pairs-10000-2,10000,12,1,true,false,Hugo,6277,22035,94.53,13.79,864,,
+pairs-10000-2,10000,12,1,true,false,Kujo,8507,24014,98.51,37.23,976,,phases: setup=0.1s  render=7.5s  finalize=0.8s
+pairs-10000-2,10000,13,1,true,false,Kujo,5871,24014,98.5,17.85,900,,phases: setup=0.1s  render=4.8s  finalize=0.9s
+pairs-10000-2,10000,13,1,true,false,Hugo,13556,22035,96,34.06,975,,
+pairs-10000-2,10000,14,1,true,false,Hugo,13080,22035,94.55,30.99,972,,
+pairs-10000-2,10000,14,1,true,false,Kujo,8830,24014,97.51,38.73,993,,phases: setup=0.1s  render=7.8s  finalize=0.8s
+pairs-10000-2,10000,15,1,true,false,Kujo,6351,24014,97.52,26.33,897,,phases: setup=0.1s  render=5.3s  finalize=0.9s
+pairs-10000-2,10000,15,1,true,false,Hugo,17838,22035,98.5,60.35,1016,,
+pairs-10000-2,10000,16,1,true,false,Hugo,12590,22035,93.56,30.38,931,,
+pairs-10000-2,10000,16,1,true,false,Kujo,10204,24014,98.5,50.02,991,,phases: setup=0.2s  render=8.7s  finalize=1.3s
