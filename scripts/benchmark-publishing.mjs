@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 
 const site = 'https://example.org'
-const root = fs.mkdtempSync(join(tmpdir(), 'publishing-'))
 const trials = Number(process.env.TRIALS ?? 3)
 const firstTrial = Number(process.env.FIRST_TRIAL ?? 1)
 assert(Number.isSafeInteger(firstTrial) && firstTrial >= 1)
@@ -17,6 +16,10 @@ const compareArchives = process.env.COMPARE_ARCHIVES === '1'
 const mode = process.env.PUBLISHING_MODE || 'standard'
 assert(['standard', 'archives', 'full'].includes(mode))
 const idleOnly = process.env.IDLE_ONLY === '1'
+const avoidSecond = process.env.IDLE_AVOID_SECOND
+if (avoidSecond !== undefined) {
+  assert(idleOnly && /^[0-5]?\d$/.test(avoidSecond), 'IDLE_AVOID_SECOND requires IDLE_ONLY=1 and 0–59')
+}
 const retries = Number(process.env.IDLE_RETRIES ?? 0)
 assert(Number.isSafeInteger(retries) && retries >= 0 && (idleOnly || retries === 0))
 const previous = process.env.KUJO_PREVIOUS
@@ -67,6 +70,8 @@ function cpuSample() {
   return {
     total: ticks.reduce((a, b) => a + b),
     idle: ticks[3],
+    wait: ticks[4],
+    steal: ticks[7],
     children: Number(stat[13]) + Number(stat[14]),
   }
 }
@@ -78,6 +83,8 @@ function utilization(a, b) {
   const child = (b.children - a.children) / total
   return {
     idle: +(idle * 100).toFixed(2),
+    iowait: +(((b.wait - a.wait) / total) * 100).toFixed(2),
+    steal: +(((b.steal - a.steal) / total) * 100).toFixed(2),
     other: +(Math.max(0, 1 - idle - child) * 100).toFixed(2),
   }
 }
@@ -90,9 +97,16 @@ async function waitForIdle() {
     await new Promise((resolve) => setTimeout(resolve, 1000))
     const current = cpuSample()
     const { idle } = utilization(sample, current)
-    consecutive = idle >= 90 ? consecutive + 1 : 0
-    if (consecutive >= 3) return idle
     sample = current
+    consecutive = idle >= 90 ? consecutive + 1 : 0
+    if (consecutive < 3) continue
+    // Give either engine the same start window between minute-based jobs.
+    // Exclude 12 seconds before the job and five seconds after it.
+    if (avoidSecond !== undefined) {
+      const elapsed = (new Date().getUTCSeconds() - Number(avoidSecond) + 60) % 60
+      if (elapsed < 5 || elapsed >= 48) continue
+    }
+    return idle
   }
   throw Error('No three consecutive seconds at 90% CPU idle. Next build did not start.')
 }
@@ -176,6 +190,7 @@ limit = 20`,
   return cwd
 }
 
+const root = fs.mkdtempSync(join(tmpdir(), 'publishing-'))
 console.error('Working directory', root)
 for (const n of sizes.length ? sizes : [1000, 10000]) {
   assert(Number.isInteger(n) && n >= 50 && n <= 10000 && Number.isInteger(trials) && trials > 0)
@@ -233,12 +248,14 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
           ? { ...process.env, KUJO_BIN: previousBin }
           : process.env
       const idleBefore = idleOnly ? await waitForIdle() : undefined
+      const startedAt = idleOnly ? new Date().toISOString() : undefined
       const cpu = idleOnly ? cpuSample() : undefined
       const start = performance.now()
       const log = execFileSync(cmd, args, { cwd, env, encoding: 'utf8' })
       const ms = Math.round(performance.now() - start)
       const after = idleOnly ? cpuSample() : undefined
-      const otherCPU = idleOnly ? utilization(cpu, after).other : undefined
+      const usage = idleOnly ? utilization(cpu, after) : undefined
+      const otherCPU = usage?.other
       if (idleOnly && otherCPU > 10) quietRound = false
       const files = verify(out, n, h, archives)
       let digest
@@ -275,6 +292,9 @@ for (const n of sizes.length ? sizes : [1000, 10000]) {
           intervals,
           mode,
           idleBefore,
+          startedAt,
+          iowait: usage?.iowait,
+          steal: usage?.steal,
           attempt: idleOnly ? attempt : undefined,
           childTicks: idleOnly ? after.children - cpu.children : undefined,
           otherCPU,
