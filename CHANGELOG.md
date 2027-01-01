@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 — 2027-01-01
+
+- Exclude promotional media from the Kennel package to keep the archive under 8 MiB. The trailer and soundtrack remain in the GitHub source. The generator and publishing behavior are unchanged from 1.3.0.
+
 ## 1.3.0 — 2027-01-01
 
 - Check collection frontmatter with `--content-schema`, publish paginated taxonomy archives with `--taxonomy-archives`, and reuse unchanged post renders in watch mode.

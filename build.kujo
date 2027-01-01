@@ -1,7 +1,7 @@
 # Kujo Static Site Generator
 # Native Kujo implementation with full parity-focused feature set.
 
-VERSION := "1.3.0"
+VERSION := "1.3.1"
 
 func print_lines(lines) {
 	i := 0

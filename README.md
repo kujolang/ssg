@@ -1,6 +1,6 @@
 # SSG
 
-[![Version](https://img.shields.io/badge/version-1.3.0-black)](https://github.com/kujolang/ssg)
+[![Version](https://img.shields.io/badge/version-1.3.1-black)](https://github.com/kujolang/ssg)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 
@@ -10,9 +10,9 @@ Local static-site generation showcase for Kujo projects, built around a single e
 
 It fits the Clarity / Context / Control story by keeping content models, routes, feeds, and validation predictable, surfacing generated artifacts and metadata as context, and making builds and release checks local and reviewable.
 
-## Release 1.3.0
+## Release 1.3.1
 
-SSG 1.3.0 adds collection schema checks, paginated taxonomy archives and full Markdown export. Watch mode reuses unchanged posts. Parallel builds share WebMCP index work and reuse decoded posts across listings and archives. Verified with Kujo 1.12.0.
+SSG 1.3.1 packages the 1.3.0 generator without the promotional media. The 1.3 series adds collection schema checks, paginated taxonomy archives and full Markdown export. Watch mode reuses unchanged posts. Parallel builds share WebMCP index work and reuse decoded posts across listings and archives. Verified with Kujo 1.12.0.
 
 ### Included 1.2.0 capabilities
 

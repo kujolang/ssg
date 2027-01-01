@@ -1,6 +1,6 @@
 [package]
 name = "ssg"
-version = "1.3.0"
+version = "1.3.1"
 description = "Deterministic static-site generation and Ability pack for Kujo."
 license = "MIT"
 authors = ["Kujolang <contact@kujolang.ai>"]
@@ -18,7 +18,7 @@ minimum_version = "1.2.0"
 entry = "build.kujo"
 sources = ["."]
 includes = ["README.md", "package.json", "package-lock.json", "abilities", "assets", "content", "docs", "scripts", "templates"]
-excludes = [".git", "kennel_packages", "output", "tmp", "node_modules"]
+excludes = [".git", "kennel_packages", "output", "tmp", "node_modules", "media"]
 
 [dependencies.ability]
 source = "github:kujolang/ability"
