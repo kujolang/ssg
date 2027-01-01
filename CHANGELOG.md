@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2027-01-01
 
-- Reuse bounded WebMCP index rows across parallel workers and preserve script placement when Unicode changes length during case conversion.
-
-- Batch public index validation, reuse decoded posts for llms.txt, and merge frontmatter and parallel record fragments with fewer intermediate copies.
-
-- Reuse rendered Markdown for excerpts and skip unused listing records, navigation and template fields. Parallel builds validate worker counts and newest dates. Automatic shard selection uses one shard per worker for all builds.
+- Check collection frontmatter with `--content-schema`, publish paginated taxonomy archives with `--taxonomy-archives`, and reuse unchanged post renders in watch mode.
+- Export eligible Markdown with `--llms-full` and maintain project instructions with `--generate-agents`. Agent inspection and export now support up to 50,000 files.
+- Reuse decoded posts for listings, archives and public text. Render taxonomy archives in parallel and reuse bounded WebMCP index rows across workers.
+- Preserve script placement when Unicode case conversion changes string length. Validate worker counts and newest dates and use one automatic shard per worker.
+- Test the release with Kujo 1.12.0. The Ability pack keeps its own version.
 
 ## 1.2.2 — 2026-12-22
 

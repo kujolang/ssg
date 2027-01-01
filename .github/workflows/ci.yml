@@ -25,7 +25,7 @@ jobs:
         id: runtime
         uses: kujolang/kujo/.github/actions/setup-kujo@82c79a67849d8b8c1ddf6998df3a64dea2c7aadc
         with:
-          version: v1.11.0
+          version: v1.12.0
 
       - name: Checkout canonical Ability runtime
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
